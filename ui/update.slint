@@ -131,8 +131,13 @@ component Header inherits HorizontalLayout {
 component Link inherits Rectangle {
     in property <string> text;
     in property <image> icon: Icons.open-external;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback clicked();
-    property <bool> hovered: ta.has-hover;
+    border-radius: 6px;
+    border-width: controller-focused ? 1px : 0px;
+    border-color: Theme.accent;
+    property <bool> hovered: (ta.has-hover || root.controller-focused);
     height: 26px;
     min-width: label.preferred-width + 20px;
     preferred-width: self.min-width;
@@ -241,6 +246,8 @@ component VersionCard inherits Rectangle {
     in property <string> to;
     in property <bool> done;
     in property <bool> busy;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback view-changelog();
     border-radius: 14px;
     background: Theme.surface;
@@ -308,6 +315,8 @@ component VersionCard inherits Rectangle {
             padding-bottom: 8px;
             Link {
                 text: "View changelog";
+                controller-focused: root.controller-focused;
+                controller-pressed: root.controller-pressed;
                 clicked => { root.view-changelog(); }
             }
             Rectangle { horizontal-stretch: 1; }
@@ -316,7 +325,34 @@ component VersionCard inherits Rectangle {
 }
 
 export component UpdateDialog inherits Card {
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
     property <int> st: UpdateApi.state;
+    private property <bool> link-focused: false;
+    private property <int> selection: 0;
+
+    changed shown => { root.selection = 0; root.link-focused = false; }
+    changed st => { root.selection = 0; root.link-focused = false; }
+
+    public function move-selection(dx: int, dy: int) {
+        if dy != 0 { root.link-focused = dy < 0; }
+        else if !root.link-focused {
+            root.selection = clamp(root.selection + dx, root.st == 0 ? -1 : 0, root.st == 1 ? 0 : 1);
+        }
+    }
+
+    public function accept-selection() {
+        if root.link-focused { UpdateApi.view-changelog(); }
+        else if root.selection == -1 && root.st == 0 { UpdateApi.set-auto(!UpdateApi.auto-check); }
+        else if root.st == 1 { UpdateApi.cancel(); }
+        else if root.selection == 0 {
+            if root.st == 0 { UpdateApi.ignore(); }
+            else { UpdateApi.close(); }
+        } else if root.st == 2 { UpdateApi.restart(); }
+        else if root.st == 4 { UpdateApi.open-installer(); }
+        else { UpdateApi.update(); }
+    }
+
     shown: UpdateApi.open;
     width: 480px;
     height: lay.preferred-height;
@@ -353,6 +389,8 @@ export component UpdateDialog inherits Card {
             delay: 110ms;
             pad-top: 16px;
             VersionCard {
+                controller-focused: root.controller-active && root.link-focused;
+                controller-pressed: root.controller-pressed && root.link-focused;
                 shown: root.shown;
                 from-label: root.st == 2 ? "PREVIOUS" : "CURRENT";
                 from: UpdateApi.current;
@@ -415,6 +453,8 @@ export component UpdateDialog inherits Card {
             HorizontalLayout {
                 spacing: 8px;
                 if root.st == 0: CheckBox {
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == -1;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     y: (parent.height - self.height) / 2;
                     text: "Don't show this again";
                     checked: !UpdateApi.auto-check;
@@ -424,11 +464,15 @@ export component UpdateDialog inherits Card {
                 if root.st == 0: DialogButtonView {
                     text: "Ignore";
                     role: 2;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 0;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { UpdateApi.ignore(); }
                 }
                 if root.st == 0: DialogButtonView {
                     text: UpdateApi.method == 3 ? "Get update" : UpdateApi.method == 2 ? "Download" : "Update now";
                     role: 0;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 1;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     has-icon: true;
                     icon: UpdateApi.method == 3 ? Icons.open-external : Icons.download;
                     clicked => { UpdateApi.update(); }
@@ -436,36 +480,50 @@ export component UpdateDialog inherits Card {
                 if root.st == 1: DialogButtonView {
                     text: "Cancel";
                     role: 2;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 0;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { UpdateApi.cancel(); }
                 }
                 if root.st == 2: DialogButtonView {
                     text: "Later";
                     role: 2;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 0;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { UpdateApi.close(); }
                 }
                 if root.st == 2: DialogButtonView {
                     text: "Restart now";
                     role: 0;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 1;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { UpdateApi.restart(); }
                 }
                 if root.st == 3: DialogButtonView {
                     text: "Close";
                     role: 2;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 0;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { UpdateApi.close(); }
                 }
                 if root.st == 3: DialogButtonView {
                     text: "Try again";
                     role: 0;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 1;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { UpdateApi.update(); }
                 }
                 if root.st == 4: DialogButtonView {
                     text: "Close";
                     role: 2;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 0;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { UpdateApi.close(); }
                 }
                 if root.st == 4: DialogButtonView {
                     text: "Open installer";
                     role: 0;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 1;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { UpdateApi.open-installer(); }
                 }
             }
@@ -474,6 +532,24 @@ export component UpdateDialog inherits Card {
 }
 
 export component ChangelogDialog inherits Card {
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
+    private property <bool> link-focused: false;
+    private property <int> selection: 1;
+
+    changed shown => { root.selection = 1; root.link-focused = false; }
+
+    public function move-selection(dx: int, dy: int) {
+        if dy != 0 { root.link-focused = dy < 0; }
+        else if !root.link-focused { root.selection = clamp(root.selection + dx, 0, 1); }
+    }
+
+    public function accept-selection() {
+        if root.link-focused { ChangelogApi.open-page(); }
+        else if root.selection == 0 { ChangelogApi.set-show(!ChangelogApi.show-again); }
+        else { ChangelogApi.close(); }
+    }
+
     shown: ChangelogApi.open;
     width: 500px;
     height: lay.preferred-height;
@@ -571,6 +647,8 @@ export component ChangelogDialog inherits Card {
                 padding-top: 10px;
                 Link {
                     text: "View on GitHub";
+                    controller-focused: root.controller-active && root.link-focused;
+                    controller-pressed: root.controller-pressed && root.link-focused;
                     clicked => { ChangelogApi.open-page(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -585,6 +663,8 @@ export component ChangelogDialog inherits Card {
             HorizontalLayout {
                 spacing: 8px;
                 CheckBox {
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 0;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     y: (parent.height - self.height) / 2;
                     text: "Don't show this again";
                     checked: !ChangelogApi.show-again;
@@ -594,6 +674,8 @@ export component ChangelogDialog inherits Card {
                 DialogButtonView {
                     text: "Got it";
                     role: 0;
+                    controller-focused: root.controller-active && !root.link-focused && root.selection == 1;
+                    controller-pressed: root.controller-pressed && self.controller-focused;
                     clicked => { ChangelogApi.close(); }
                 }
             }

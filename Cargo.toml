@@ -36,6 +36,8 @@ shlex = "1"
 regex = "1"
 open = "5"
 log = "0.4"
+libloading = "0.8.9"
+sdl3-sys = { version = "0.7.3", default-features = false, features = ["build-from-source-static", "no-default-subsystems", "sdl-joystick", "sdl-hidapi", "sdl-unix-console-build"] }
 
 [target.'cfg(not(windows))'.dependencies]
 slint = { version = "1.18", features = ["unstable-winit-030", "raw-window-handle-06"] }

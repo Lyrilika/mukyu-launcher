@@ -4,6 +4,7 @@ enum WindowAction { minimize, maximize, restore, close }
 
 component WindowControl inherits Rectangle {
     in property <WindowAction> action;
+    in property <bool> keyboard-enabled: true;
     callback clicked();
 
     private property <color> tint: action == WindowAction.close
@@ -12,7 +13,7 @@ component WindowControl inherits Rectangle {
             ? Theme.mix(Theme.fg-dim, Theme.accent, 0.35)
             : Theme.accent;
 
-    private property <bool> show-symbol: pointer.has-hover || pointer.pressed || keyboard.has-focus;
+    private property <bool> show-symbol: pointer.has-hover || pointer.pressed || (keyboard-enabled && keyboard.has-focus);
     private property <float> shape-progress: pointer.pressed ? 0.35 : pointer.has-hover ? 1 : 0;
     private property <float> symbol-opacity: show-symbol ? 1 : 0;
 
@@ -29,7 +30,7 @@ component WindowControl inherits Rectangle {
         : action == WindowAction.restore ? "Restore" : "Close";
     accessible-action-default => { root.clicked(); }
 
-    if keyboard.has-focus: Rectangle {
+    if keyboard-enabled && keyboard.has-focus: Rectangle {
         width: 24px;
         height: 24px;
         border-radius: self.width / 2;
@@ -66,10 +67,12 @@ component WindowControl inherits Rectangle {
     }
 
     keyboard := FocusScope {
+        enabled: root.keyboard-enabled;
         pointer := TouchArea {
             clicked => { root.clicked(); }
         }
         key-pressed(event) => {
+            if !root.keyboard-enabled { return reject; }
             if event.text == Key.Return || event.text == Key.Space {
                 if !event.repeat { root.clicked(); }
                 return accept;
@@ -82,6 +85,7 @@ component WindowControl inherits Rectangle {
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <bool> expanded;
+    in property <bool> keyboard-enabled: true;
     callback minimize();
     callback toggle-maximized();
     callback close();
@@ -113,14 +117,17 @@ export component TitleBar inherits Rectangle {
         spacing: 2px;
 
         WindowControl {
+            keyboard-enabled: root.keyboard-enabled;
             action: WindowAction.minimize;
             clicked => { root.minimize(); }
         }
         WindowControl {
+            keyboard-enabled: root.keyboard-enabled;
             action: root.expanded ? WindowAction.restore : WindowAction.maximize;
             clicked => { root.toggle-maximized(); }
         }
         WindowControl {
+            keyboard-enabled: root.keyboard-enabled;
             action: WindowAction.close;
             clicked => { root.close(); }
         }

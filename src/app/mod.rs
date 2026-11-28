@@ -1,3 +1,4 @@
+mod controller;
 
 pub mod games_ui;
 pub mod music_ui;
@@ -168,6 +169,7 @@ impl Ctx {
     pub fn apply_theme(&self, save: bool) {
         let settings = self.theme.borrow().clone();
         let palette = theme::manual_palette(&settings.mode, &settings.accent_color);
+        let dark = palette.is_dark();
         let t = self.app.global::<Theme>();
         t.set_bg(color(palette.bg));
         t.set_surface(color(palette.surface));
@@ -180,7 +182,6 @@ impl Ctx {
         t.set_accent(color(palette.accent));
         t.set_accent_hover(color(palette.accent_hover));
         t.set_on_accent(color(palette.on_accent));
-        let dark = palette.is_dark();
         t.set_dark(dark);
         *self.dark.borrow_mut() = dark;
         let s = self.app.global::<SettingsApi>();
@@ -284,6 +285,17 @@ fn setup_settings(c: &Rc<Ctx>) {
             s.set_val(v as f32);
         }
     });
+    s.on_step_hex(|index, step| {
+        let c = ctx();
+        let settings = c.app.global::<SettingsApi>();
+        let mut digits: Vec<_> = settings.get_accent().trim_start_matches('#').chars().collect();
+        let Some(digit) = digits.get_mut(index as usize) else { return };
+        let Some(value) = digit.to_digit(16) else { return };
+        *digit = char::from_digit((value as i32 + step).rem_euclid(16) as u32, 16).unwrap_or('0');
+        let hex: slint::SharedString = format!("#{}", digits.into_iter().collect::<String>()).into();
+        settings.set_hex_text(hex.clone());
+        settings.invoke_hex_entered(hex);
+    });
     s.on_open_github(|| {
         let _ = open::that_detached("https://github.com/Lyrilika/mukyu-launcher");
     });
@@ -308,6 +320,12 @@ fn setup_app_api(c: &Rc<Ctx>) {
     });
     let app = c.app.as_weak();
     c.app.window().on_winit_window_event(move |window, event| {
+        if matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. }) {
+            if let Some(app) = app.upgrade() {
+                app.set_controller_active(false);
+                app.global::<crate::GamesApi>().set_controller_active(false);
+            }
+        }
         if matches!(event, WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
             if let Some(app) = app.upgrade() {
                 if let Some(expanded) = window.with_winit_window(|native| {
@@ -327,7 +345,10 @@ fn setup_app_api(c: &Rc<Ctx>) {
     });
     a.on_escape(|| {
         let c = ctx();
-        if update_ui::is_open(&c) {
+        let changelog = c.app.global::<crate::ChangelogApi>();
+        if changelog.get_open() {
+            changelog.invoke_close();
+        } else if update_ui::is_open(&c) {
             update_ui::close(&c);
         } else if c.dialog_open() {
             let cancel = c.active_dialog.borrow().as_ref().map(|d| d.cancel).unwrap_or(0);
@@ -349,7 +370,7 @@ fn setup_app_api(c: &Rc<Ctx>) {
         }
         if c.app.global::<SettingsApi>().get_open() {
             c.app.global::<SettingsApi>().invoke_close();
-        } else {
+        } else if c.app.global::<crate::GamesApi>().get_settings_open() {
             games_ui::close_settings(&c);
         }
     });
@@ -469,6 +490,7 @@ pub fn run(software_renderer: bool) -> anyhow::Result<()> {
     music_ui::attach_media(&c);
     update_ui::setup(&c);
     debug_hooks();
+    let _controller = controller::start();
     slint::run_event_loop_until_quit()?;
     music_ui::shutdown(&ctx());
     crate::update::run_pending_installer(false);
@@ -476,6 +498,7 @@ pub fn run(software_renderer: bool) -> anyhow::Result<()> {
 }
 
 pub fn quit(c: &Rc<Ctx>) {
+    games_ui::close_settings(c);
     music_ui::shutdown(c);
     for r in c.readers.borrow_mut().drain(..) {
         r.close_now();
@@ -569,8 +592,6 @@ fn debug_hooks() {
                 "light" => c.app.global::<SettingsApi>().invoke_set_dark(false),
                 "game-settings" => {
                     let g = c.app.global::<crate::GamesApi>();
-                    g.set_anchor_x(30.0);
-                    g.set_anchor_y(80.0);
                     g.invoke_open_settings(v.parse().unwrap_or(5));
                 }
                 "dialog" => c.message("A game is already running", "Close Touhou 6 first and then launch Touhou 7?"),

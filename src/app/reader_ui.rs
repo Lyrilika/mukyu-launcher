@@ -49,6 +49,14 @@ pub fn any_open() -> bool {
     OPEN_READERS.with(|n| n.get() > 0)
 }
 
+pub(super) fn focused_reader(c: &Ctx) -> Option<ReaderWindow> {
+    c.readers.borrow().iter().find_map(|reader| {
+        let reader = reader.0.borrow();
+        (!reader.closed && super::controller::focused(reader.window.window()))
+            .then(|| reader.window.clone_strong())
+    })
+}
+
 impl Reader {
     pub fn close_now(&self) {
         close(&self.0);

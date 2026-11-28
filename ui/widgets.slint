@@ -10,6 +10,26 @@ export component Ico inherits Image {
     image-rendering: smooth;
 }
 
+export component PressFeedback {
+    out property <bool> pressed: timer.running;
+    callback released();
+
+    public function press() {
+        if !timer.running { timer.start(); }
+    }
+
+    public function cancel() { timer.stop(); }
+
+    timer := Timer {
+        interval: 95ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.released();
+        }
+    }
+}
+
 export component Btn inherits Rectangle {
     in property <string> text;
     in property <image> icon;
@@ -32,9 +52,33 @@ export component Btn inherits Rectangle {
     in property <int> weight: 600;
     in property <float> disabled-opacity: 0.5;
     in property <TextHorizontalAlignment> align: center;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback clicked();
-    out property <bool> hovered: ta.has-hover && enabled;
-    out property <bool> pressed: ta.pressed && enabled;
+    out property <bool> hovered: enabled && (ta.has-hover || keys.has-focus || controller-focused);
+    out property <bool> pressed: enabled && (ta.pressed || key-press.pressed || controller-pressed);
+    key-press := PressFeedback {
+        released => { if root.enabled && keys.has-focus { root.clicked(); } }
+    }
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
 
     min-height: h;
     preferred-width: lay.preferred-width;
@@ -49,7 +93,7 @@ export component Btn inherits Rectangle {
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     animate background, border-color { duration: 180ms; easing: ease; }
     animate border-radius { duration: 220ms; easing: ease; }
-    animate transform-scale { duration: 240ms; easing: Ease.spring; }
+    animate transform-scale { duration: pressed ? 85ms : 240ms; easing: pressed ? ease-out : Ease.spring; }
     animate opacity { duration: 160ms; }
 
     lay := HorizontalLayout {
@@ -97,20 +141,23 @@ export component IconBtn inherits Rectangle {
     in property <bool> checked: false;
     in property <color> bg-checked: Theme.alpha(Theme.accent, 0.22);
     in property <color> fg-checked: Theme.accent;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback clicked();
-    out property <bool> hovered: ta.has-hover;
+    out property <bool> hovered: enabled && (ta.has-hover || controller-focused);
+    private property <bool> down: enabled && (ta.pressed || controller-pressed);
     width: size;
     height: size;
     border-radius: radius;
-    background: checked ? bg-checked : (ta.has-hover && enabled) ? bg-hover : bg;
+    background: checked ? bg-checked : hovered ? bg-hover : bg;
     opacity: enabled ? 1 : 0.3;
-    transform-scale: ta.pressed && enabled ? 0.9 : 1;
+    transform-scale: down ? 0.9 : 1;
     animate background { duration: 140ms; }
-    animate transform-scale { duration: 160ms; easing: Ease.spring; }
+    animate transform-scale { duration: down ? 85ms : 160ms; easing: down ? ease-out : Ease.spring; }
     Ico {
         source: icon;
         size: icon-size;
-        color: checked ? fg-checked : ta.has-hover ? fg-hover : fg;
+        color: checked ? fg-checked : root.hovered ? fg-hover : fg;
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -122,11 +169,41 @@ export component IconBtn inherits Rectangle {
 export component Switch inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback toggled(bool);
+    forward-focus: keys;
+    private property <bool> hot: enabled && (keys.has-focus || pointer.has-hover || controller-focused);
+    private property <bool> down: enabled && (key-press.pressed || pointer.pressed || controller-pressed);
+    key-press := PressFeedback {
+        released => { if root.enabled && keys.has-focus { root.toggle(); } }
+    }
+
+    function toggle() {
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
     width: 42px;
     height: 24px;
     border-radius: 12px;
-    background: checked ? Theme.accent : Theme.alpha(Theme.fg, 0.18);
+    background: checked ? (hot ? Theme.accent-hover : Theme.accent) : Theme.alpha(Theme.fg, hot ? 0.30 : 0.18);
+    transform-scale: down ? 0.94 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: down ? 85ms : 180ms; easing: ease-out; }
     animate background { duration: 160ms; }
     knob := Rectangle {
         width: 18px;
@@ -138,13 +215,10 @@ export component Switch inherits Rectangle {
         animate x { duration: 220ms; easing: Ease.soft-spring; }
         animate background { duration: 160ms; }
     }
-    TouchArea {
+    pointer := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
-        }
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggle(); }
     }
 }
 
@@ -152,9 +226,28 @@ export component CheckBox inherits Rectangle {
     in property <bool> checked;
     in property <string> text;
     in property <length> font-size: Theme.base;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback toggled(bool);
-    property <bool> hovered: ta.has-hover;
-    property <bool> down: ta.pressed;
+    forward-focus: keys;
+    key-press := PressFeedback {
+        released => { if keys.has-focus { root.toggled(!root.checked); } }
+    }
+
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    property <bool> hovered: ta.has-hover || keys.has-focus || controller-focused;
+    property <bool> down: ta.pressed || key-press.pressed || controller-pressed;
     height: max(box.height, label.preferred-height) + 6px;
     preferred-width: box.width + 10px + label.preferred-width;
     min-width: self.preferred-width;
@@ -208,6 +301,8 @@ export component Field inherits Rectangle {
     in property <color> bg-focus: Theme.alpha(Theme.accent, 0.10);
     in property <bool> error: false;
     in property <length> font-size: Theme.base;
+    in property <bool> controller-focused;
+    in property <int> controller-digit: -1;
     callback accepted(string);
     callback edited(string);
     out property <bool> has-focus: input.has-focus;
@@ -215,15 +310,15 @@ export component Field inherits Rectangle {
     public function select-all() { input.select-all(); }
     height: h;
     border-radius: radius;
-    background: input.has-focus ? bg-focus : bg;
+    background: input.has-focus || controller-focused ? bg-focus : bg;
     border-width: error ? 1px : 0px;
     border-color: Theme.danger-text;
     animate background { duration: 180ms; }
     ring := Rectangle {
         border-radius: root.radius;
         border-width: 2px;
-        border-color: Theme.accent;
-        opacity: input.has-focus ? 1 : 0;
+        border-color: root.controller-focused ? Theme.fg : Theme.accent;
+        opacity: input.has-focus || root.controller-focused ? 1 : 0;
         animate opacity { duration: 180ms; }
     }
     Text {
@@ -250,6 +345,19 @@ export component Field inherits Rectangle {
         selection-foreground-color: Theme.fg;
         accepted => { root.accepted(self.text); }
         edited => { root.edited(self.text); }
+    }
+    if root.controller-digit >= 0: Rectangle {
+        x: 10px + (root.controller-digit + 1) * digit-width.preferred-width;
+        y: parent.height - 6px;
+        width: digit-width.preferred-width;
+        height: 2px;
+        background: Theme.fg;
+        digit-width := Text {
+            visible: false;
+            text: "0";
+            font-family: "monospace";
+            font-size: root.font-size;
+        }
     }
 }
 
@@ -371,6 +479,7 @@ export component ScrollBox inherits Flickable {
 }
 
 export global WindowInfo {
+    in-out property <bool> menu-open: false;
     in-out property <length> width;
     in-out property <length> height;
 }
@@ -395,24 +504,73 @@ export component Dropdown inherits Rectangle {
     in property <length> min-popup-width: 200px;
     in property <length> max-popup-height: 420px;
     in property <{width: length, height: length}> window-size;
+    in property <int> reset-generation;
+    in property <int> open-request;
+    in property <bool> selected-by-controller;
+    in property <bool> controller-pressed;
     callback selected(int);
     property <bool> open: false;
     property <bool> reveal: false;
     property <int> pending: -1;
+    property <int> pointed: -1;
+    forward-focus: trigger;
+    border-width: selected-by-controller || trigger.has-focus ? 2px : 0px;
+    border-color: Theme.fg;
+    private property <bool> hot: ta.has-hover || trigger.has-focus || selected-by-controller;
+    private property <bool> down: ta.pressed || controller-pressed;
+    private property <int> pressed-index: -1;
+    row-press := PressFeedback {
+        released => { root.choose(root.pressed-index); }
+    }
+    transform-scale: down ? 0.98 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: down ? 85ms : 200ms; easing: ease-out; }
+
+    public function show-menu() {
+        if popup.is-open || root.items.length == 0 { return; }
+        closer.running = false;
+        root.reveal = false;
+        root.open = true;
+        root.pointed = clamp(root.current, 0, root.items.length - 1);
+        popup.show();
+        WindowInfo.menu-open = true;
+        opener.running = true;
+    }
+
+    function close-now() {
+        if !popup.is-open { return; }
+        closer.running = false;
+        opener.running = false;
+        row-press.cancel();
+        root.open = false;
+        root.reveal = false;
+        popup.close();
+        WindowInfo.menu-open = false;
+    }
+
+    function choose(index: int) {
+        if root.open && index >= 0 && index < root.items.length && root.items[index].enabled {
+            root.pending = index;
+            root.close-animated();
+        }
+    }
     property <length> win-w: WindowInfo.width;
     property <length> win-h: WindowInfo.height;
+    changed reset-generation => { root.close-now(); }
+    changed open-request => { root.show-menu(); }
     changed window-size => {
-        if popup.is-open { closer.running = false; root.open = false; root.reveal = false; popup.close(); }
+        root.close-now();
     }
     changed win-w => {
-        if popup.is-open { closer.running = false; root.open = false; root.reveal = false; popup.close(); }
+        root.close-now();
     }
     changed win-h => {
-        if popup.is-open { closer.running = false; root.open = false; root.reveal = false; popup.close(); }
+        root.close-now();
     }
     function close-animated() {
         if !popup.is-open || closer.running { return; }
         opener.running = false;
+        row-press.cancel();
         root.open = false;
         root.reveal = false;
         closer.running = true;
@@ -431,6 +589,7 @@ export component Dropdown inherits Rectangle {
         triggered => {
             self.running = false;
             popup.close();
+            WindowInfo.menu-open = false;
         }
     }
     changed pending => {
@@ -445,8 +604,8 @@ export component Dropdown inherits Rectangle {
     animate background { duration: 300ms; }
     Rectangle {
         border-radius: root.radius;
-        background: ta.pressed || root.open ? Theme.alpha(Theme.mu-primary, 0.16) : ta.has-hover ? root.hover-tint : transparent;
-        animate background { duration: 200ms; }
+        background: root.down || root.open ? Theme.alpha(Theme.mu-primary, 0.16) : root.hot ? root.hover-tint : transparent;
+        animate background { duration: root.down ? 85ms : 200ms; }
     }
     HorizontalLayout {
         padding-left: 14px;
@@ -468,19 +627,24 @@ export component Dropdown inherits Rectangle {
             source: Icons.chevron-down;
             size: 16px;
             color: root.fg;
-            opacity: 0.8;
+            opacity: root.hot || root.open ? 1 : 0.8;
             transform-rotation: root.open ? 180deg : 0deg;
+            animate opacity { duration: 155ms; }
             animate transform-rotation { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
         }
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            closer.running = false;
-            root.reveal = false;
-            root.open = true;
-            popup.show();
-            opener.running = true;
+    trigger := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.show-menu(); }
+                return accept;
+            }
+            reject
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.show-menu(); }
         }
     }
     popup := PopupWindow {
@@ -495,6 +659,7 @@ export component Dropdown inherits Rectangle {
             scroll-event(e) => { accept }
         }
         init => {
+            pfs.focus();
             list-scroll.scroll-to(root.current * 44px - 120px);
         }
         pfs := FocusScope {
@@ -510,6 +675,25 @@ export component Dropdown inherits Rectangle {
             height: min(desired-height, below ? room-below : room-above);
             key-pressed(e) => {
                 if e.text == Key.Escape { root.close-animated(); return accept; }
+                if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                    if root.open && !row-press.pressed {
+                        root.pointed = clamp(root.pointed + (e.text == Key.UpArrow ? -1 : 1), 0, root.items.length - 1);
+                        let y = 6px + root.pointed * 44px;
+                        if y < list-scroll.offset { list-scroll.scroll-to(y); }
+                        if y + 44px > list-scroll.offset + list-scroll.height {
+                            list-scroll.scroll-to(y + 44px - list-scroll.height);
+                        }
+                    }
+                    return accept;
+                }
+                if e.text == Key.Return || e.text == Key.Space {
+                    if !e.repeat && root.open && !row-press.pressed && root.pointed >= 0
+                        && root.pointed < root.items.length && root.items[root.pointed].enabled {
+                        root.pressed-index = root.pointed;
+                        row-press.press();
+                    }
+                    return accept;
+                }
                 reject
             }
             Rectangle {
@@ -541,12 +725,17 @@ export component Dropdown inherits Rectangle {
                         for item[i] in root.items: Rectangle {
                             height: max(40px, label.preferred-height + 12px);
                             opacity: root.reveal ? 1 : 0;
-                            transform-scale: root.reveal ? 1 : 0.92;
+                            property <bool> down: rta.pressed || (row-press.pressed && i == root.pressed-index);
+                            transform-scale: self.down ? 0.96 : root.reveal ? 1 : 0.92;
                             transform-origin: { x: self.width / 2, y: 0 };
                             animate opacity { duration: root.reveal ? 200ms : 90ms; delay: root.reveal ? 70ms + min(i, 10) * 26ms : 0ms; easing: ease-out; }
-                            animate transform-scale { duration: root.reveal ? 360ms : 90ms; delay: root.reveal ? 70ms + min(i, 10) * 26ms : 0ms; easing: root.reveal ? cubic-bezier(0.34, 1.56, 0.64, 1) : ease-in; }
+                            animate transform-scale { duration: self.down ? 85ms : root.reveal ? 360ms : 90ms; delay: root.reveal && !self.down ? 70ms + min(i, 10) * 26ms : 0ms; easing: root.reveal ? cubic-bezier(0.34, 1.56, 0.64, 1) : ease-in; }
                             border-radius: root.row-radius;
-                            background: i == root.current ? root.popup-selected : rta.has-hover && item.enabled ? root.popup-hover : transparent;
+                            border-width: i == root.pointed && item.enabled ? 1px : 0px;
+                            border-color: Theme.alpha(root.popup-fg, 0.72);
+                            background: self.down ? Theme.mix(root.popup-selected, root.popup-fg, 0.09)
+                                : (rta.has-hover || i == root.pointed) && item.enabled ? root.popup-hover
+                                : i == root.current ? root.popup-selected : transparent;
                             animate background { duration: 150ms; }
                             label := Text {
                                 x: 12px;
@@ -562,10 +751,7 @@ export component Dropdown inherits Rectangle {
                             rta := TouchArea {
                                 enabled: item.enabled;
                                 mouse-cursor: item.enabled ? pointer : default;
-                                clicked => {
-                                    root.pending = i;
-                                    root.close-animated();
-                                }
+                                clicked => { root.choose(i); }
                             }
                         }
                     }

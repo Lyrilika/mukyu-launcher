@@ -12,7 +12,7 @@ use crate::filepicker::{self, Picked};
 use crate::games::{self, GameConfig, GameEntry, LaunchError, GAMES};
 use crate::platform::{self, GameProcess};
 use crate::theme::LibraryView;
-use crate::{GameCardData, GamesApi, LibraryMode};
+use crate::{GameCardData, GameSettingsApi, GamesApi, LibraryMode};
 
 pub struct Running {
     proc: GameProcess,
@@ -135,12 +135,13 @@ pub fn setup(c: &Rc<Ctx>) {
         settings.save();
     });
     api.set_cards(model);
-    api.set_windows(cfg!(windows));
+    let settings = c.app.global::<GameSettingsApi>();
+    settings.set_windows(cfg!(windows));
     if cfg!(target_os = "linux") && !games::NO_GE_PROTON {
         let _ = std::fs::create_dir_all(games::runner_directory());
     }
-    api.set_ge_available(games::MANAGED_AVAILABLE);
-    api.set_managed_runner(games::MANAGED_NAME.into());
+    settings.set_ge_available(games::MANAGED_AVAILABLE);
+    settings.set_managed_runner(games::MANAGED_NAME.into());
     refresh_any_unset(c);
 
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -175,27 +176,26 @@ pub fn setup(c: &Rc<Ctx>) {
         }
     });
     api.on_open_settings(|i| open_settings(&ctx(), i as usize));
-    api.on_close_settings(|| close_settings(&ctx()));
-    api.on_runner_changed(|i| {
+    settings.on_close(|| close_settings(&ctx()));
+    settings.on_runner_changed(|i| {
         let c = ctx();
         persist(&c);
         let picked = c.games.borrow().runner_ids.get(i as usize).cloned().unwrap_or_default();
         if picked == games::MANAGED_RUNNER && !games::managed_installed() {
-            c.app.global::<GamesApi>().set_ge_status(format!("{} is not installed yet.", games::MANAGED_NAME).into());
+            c.app.global::<GameSettingsApi>().set_ge_status(format!("{} is not installed yet.", games::MANAGED_NAME).into());
         }
     });
-    api.on_options_committed(|_| persist(&ctx()));
-    api.on_change_exe(|| {
+    settings.on_options_committed(|_| persist(&ctx()));
+    settings.on_change_exe(|| {
         let c = ctx();
         let i = c.app.global::<GamesApi>().get_settings_index();
         if i < 0 {
             return;
         }
         persist(&c);
-        close_settings(&c);
         prompt_for_exe(&c, i as usize);
     });
-    api.on_remove_exe(|| {
+    settings.on_remove_exe(|| {
         let c = ctx();
         let i = c.app.global::<GamesApi>().get_settings_index();
         if i < 0 {
@@ -213,19 +213,20 @@ pub fn setup(c: &Rc<Ctx>) {
         }
         super::update_row(&cards(&c), i as usize, |r| r.has_exe = false);
         refresh_any_unset(&c);
-        let api = c.app.global::<GamesApi>();
-        api.set_settings_open(false);
+        let settings = c.app.global::<GameSettingsApi>();
+        settings.set_exe_set(false);
+        settings.set_exe_exists(false);
         super::music_ui::config_changed(&c);
     });
-    api.on_download_ge(|| download_ge(&ctx()));
-    api.on_download_dosbox(|| {
+    settings.on_download_ge(|| download_ge(&ctx()));
+    settings.on_download_dosbox(|| {
         let c = ctx();
-        c.app.global::<GamesApi>().set_dosbox_status("Downloading DOSBox-X...".into());
+        c.app.global::<GameSettingsApi>().set_dosbox_status("Downloading DOSBox-X...".into());
         std::thread::spawn(|| {
-            let result = games::install_dosbox(|text| post(move |c| c.app.global::<GamesApi>().set_dosbox_status(text.into())));
+            let result = games::install_dosbox(|text| post(move |c| c.app.global::<GameSettingsApi>().set_dosbox_status(text.into())));
             if let Err(e) = result {
                 let text = format!("Install failed: {e}");
-                post(move |c| c.app.global::<GamesApi>().set_dosbox_status(text.into()));
+                post(move |c| c.app.global::<GameSettingsApi>().set_dosbox_status(text.into()));
             }
         });
     });
@@ -241,11 +242,16 @@ fn ge_status_text() -> String {
 }
 
 fn open_settings(c: &Rc<Ctx>, i: usize) {
-    let info = &GAMES[i];
+    let Some(info) = GAMES.get(i) else { return };
+    let list = c.app.global::<GamesApi>();
+    if list.get_settings_open() {
+        return;
+    }
     let entry = c.games.borrow().config.get(info.key).cloned().unwrap_or_default();
-    let api = c.app.global::<GamesApi>();
-    api.set_settings_index(i as i32);
+    let api = c.app.global::<GameSettingsApi>();
+    list.set_settings_index(i as i32);
     api.set_settings_title(info.title.into());
+    api.set_picker_error("".into());
     api.set_playtime(games::playtime_text(info.key).into());
     let pc98 = entry.runner == "dosbox-x" || games::is_pc98(info.key);
     api.set_pc98(pc98);
@@ -269,12 +275,12 @@ fn open_settings(c: &Rc<Ctx>, i: usize) {
     api.set_dosbox_status(
         if games::dosbox_path().is_some() { "DOSBox-X installed" } else { "DOSBox-X not installed" }.into(),
     );
-    api.set_settings_open(true);
+    list.set_settings_open(true);
 }
 
 fn persist(c: &Rc<Ctx>) {
-    let api = c.app.global::<GamesApi>();
-    let i = api.get_settings_index();
+    let api = c.app.global::<GameSettingsApi>();
+    let i = c.app.global::<GamesApi>().get_settings_index();
     if i < 0 || api.get_pc98() {
         return;
     }
@@ -289,7 +295,7 @@ fn persist(c: &Rc<Ctx>) {
 
 pub fn close_settings(c: &Rc<Ctx>) {
     let api = c.app.global::<GamesApi>();
-    if !api.get_settings_open() {
+    if !api.get_settings_open() || c.app.global::<GameSettingsApi>().get_picker_open() {
         return;
     }
     persist(c);
@@ -305,7 +311,7 @@ fn download_speed_text(bytes_per_sec: u64) -> String {
 }
 
 fn download_ge(c: &Rc<Ctx>) {
-    let api = c.app.global::<GamesApi>();
+    let api = c.app.global::<GameSettingsApi>();
     api.set_ge_busy(true);
     api.set_ge_status(format!("{}: checking for updates…", games::MANAGED_NAME).into());
     api.set_ge_progress(0.0);
@@ -330,7 +336,7 @@ fn download_ge(c: &Rc<Ctx>) {
                 *seen.lock().unwrap() = true;
             }
             post(move |c| {
-                let api = c.app.global::<GamesApi>();
+                let api = c.app.global::<GameSettingsApi>();
                 let name = games::MANAGED_NAME;
                 match step {
                     games::InstallStep::Checking => {
@@ -370,7 +376,7 @@ fn download_ge(c: &Rc<Ctx>) {
         });
         let up_to_date = *up_to_date.lock().unwrap();
         post(move |c| {
-            let api = c.app.global::<GamesApi>();
+            let api = c.app.global::<GameSettingsApi>();
             api.set_ge_busy(false);
             api.set_ge_pulse(false);
             match result {
@@ -392,6 +398,11 @@ fn download_ge(c: &Rc<Ctx>) {
 }
 
 fn prompt_for_exe(c: &Rc<Ctx>, i: usize) {
+    if c.app.global::<GameSettingsApi>().get_picker_open() {
+        return;
+    }
+    c.app.global::<GameSettingsApi>().set_picker_open(true);
+    c.app.global::<GameSettingsApi>().set_picker_error("".into());
     let info = &GAMES[i];
     let pc98 = games::is_pc98(info.key);
     let start_dir = c.games.borrow().picker_start_dir(info.key).map(Path::to_path_buf);
@@ -403,17 +414,24 @@ fn prompt_for_exe(c: &Rc<Ctx>, i: usize) {
             (&["*.exe"], "Executable files")
         };
         let picked = filepicker::pick_blocking(&title, patterns, filter, start_dir.as_deref());
-        post(move |c| match picked {
-            Picked::File(path) => exe_picked(c, i, path),
-            Picked::Cancelled => {}
-            Picked::Unavailable => c.message(
-                "No file chooser available",
-                if cfg!(windows) {
-                    "The Windows file dialog could not be opened."
-                } else {
-                    "Mukyu Launcher uses your desktop's file chooser. Install xdg-desktop-portal (with a backend for your desktop), or zenity / kdialog, and try again."
-                },
-            ),
+        post(move |c| {
+            c.app.global::<GameSettingsApi>().set_picker_open(false);
+            match picked {
+                Picked::File(path) => exe_picked(c, i, path),
+                Picked::Cancelled => {}
+                Picked::Unavailable => {
+                    let message = if cfg!(windows) {
+                        "The Windows file dialog could not be opened."
+                    } else {
+                        "Mukyu Launcher uses your desktop's file chooser. Install xdg-desktop-portal (with a backend for your desktop), or zenity / kdialog, and try again."
+                    };
+                    if c.app.global::<GamesApi>().get_settings_open() {
+                        c.app.global::<GameSettingsApi>().set_picker_error(message.into());
+                    } else {
+                        c.message("No file chooser available", message);
+                    }
+                }
+            }
         });
     });
 }
@@ -434,6 +452,12 @@ fn exe_picked(c: &Rc<Ctx>, i: usize, path: PathBuf) {
         }
     }
     super::update_row(&cards(c), i, |r| r.has_exe = true);
+    let list = c.app.global::<GamesApi>();
+    if list.get_settings_open() && list.get_settings_index() == i as i32 {
+        let settings = c.app.global::<GameSettingsApi>();
+        settings.set_exe_set(true);
+        settings.set_exe_exists(true);
+    }
     refresh_any_unset(c);
     super::music_ui::config_changed(c);
 }

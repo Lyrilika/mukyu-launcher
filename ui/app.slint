@@ -1,7 +1,7 @@
 import "fonts/Rubik.ttf";
 import { Theme, Ease, Icons } from "theme.slint";
-import { Ico, Scrim, MenuItem, WindowInfo } from "widgets.slint";
-import { GamesPage, GamesApi, GameCardData, GameSettingsPopover, LibraryMode } from "games.slint";
+import { Ico, Scrim, MenuItem, WindowInfo, PressFeedback } from "widgets.slint";
+import { GamesPage, GamesApi, GameCardData, GameSettingsApi, GameSettingsDialog, LibraryMode } from "games.slint";
 import { MusicPage, MusicApi, TrackRow } from "music.slint";
 import { PrintWorksPage, PrintApi, PrintWorkData } from "printworks.slint";
 import { SettingsDialog, SettingsApi } from "settings.slint";
@@ -10,7 +10,7 @@ import { MessageDialog, DownloadDialog, DialogApi, DownloadApi, DialogButton } f
 import { ReaderWindow } from "reader.slint";
 import { UpdateDialog, UpdateApi, ChangelogDialog, ChangelogApi } from "update.slint";
 
-export { Theme, GamesApi, GameCardData, LibraryMode, MusicApi, TrackRow, MenuItem, PrintApi, PrintWorkData, SettingsApi, DialogApi, DownloadApi, DialogButton, ReaderWindow, UpdateApi, ChangelogApi }
+export { Theme, GamesApi, GameCardData, GameSettingsApi, LibraryMode, MusicApi, TrackRow, MenuItem, PrintApi, PrintWorkData, SettingsApi, DialogApi, DownloadApi, DialogButton, ReaderWindow, UpdateApi, ChangelogApi, WindowInfo }
 
 export global AppApi {
     in-out property <int> tab: 0;
@@ -138,21 +138,23 @@ component TabSwitcher inherits Rectangle {
 }
 
 component GearButton inherits Rectangle {
+    in property <bool> controller-pressed;
     callback clicked();
+    private property <bool> down: ta.pressed || controller-pressed;
     width: 40px;
     height: 40px;
-    border-radius: ta.pressed ? 15px : 12px;
-    background: ta.pressed ? Theme.alpha(Theme.accent, 0.24) : ta.has-hover ? Theme.alpha(Theme.accent, 0.14) : transparent;
-    transform-scale: ta.pressed ? 0.92 : 1;
+    border-radius: root.down ? 15px : 12px;
+    background: root.down ? Theme.alpha(Theme.accent, 0.24) : ta.has-hover ? Theme.alpha(Theme.accent, 0.14) : transparent;
+    transform-scale: root.down ? 0.92 : 1;
     animate background { duration: 180ms; }
     animate border-radius { duration: 220ms; easing: Ease.standard; }
     animate transform-scale { duration: 180ms; }
     Ico {
         source: Icons.gear;
         size: 21px;
-        color: ta.has-hover || ta.pressed ? Theme.accent : Theme.fg-dim;
-        transform-rotation: ta.pressed ? 70deg : ta.has-hover ? 35deg : 0deg;
-        transform-scale: ta.pressed ? 0.9 : 1;
+        color: ta.has-hover || root.down ? Theme.accent : Theme.fg-dim;
+        transform-rotation: root.down ? 70deg : ta.has-hover ? 35deg : 0deg;
+        transform-scale: root.down ? 0.9 : 1;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
         animate transform-rotation, transform-scale { duration: 220ms; easing: Ease.standard; }
         animate color { duration: 180ms; }
@@ -162,6 +164,8 @@ component GearButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 }
+
+enum ControllerPress { page, game-settings, dialog, app-settings, favorite }
 
 export component AppWindow inherits Window {
     title: "Mukyu Launcher";
@@ -191,9 +195,102 @@ export component AppWindow inherits Window {
         keys.focus();
     }
 
+    in property <bool> controller-active: false;
+    callback controller-move(int, int);
+    callback controller-accept();
+    callback controller-settings();
+    callback controller-app-settings();
+    callback controller-dialog-move(int, int);
+    callback controller-favorite();
+    callback controller-dialog-accept();
+    callback controller-cancel-press();
+    out property <bool> game-settings-active: GamesApi.settings-open && !other-overlay;
+    private property <int> active-tab: AppApi.tab;
+    private property <int> active-dialog: ChangelogApi.open ? 6 : UpdateApi.open ? 5
+        : DialogApi.open ? 2 : DownloadApi.open ? 3 : root.game-settings-active ? 1 : SettingsApi.open ? 4 : 0;
+    private property <int> update-state: UpdateApi.state;
+    private property <int> download-state: DownloadApi.state;
+    private property <ControllerPress> pending-press: ControllerPress.page;
+    private property <bool> dialog-pressed: action-press.pressed && pending-press == ControllerPress.dialog;
+    private property <bool> page-pressed: action-press.pressed && pending-press == ControllerPress.page;
+
+    changed active-tab => { action-press.cancel(); }
+    changed active-dialog => { if root.dialog-pressed { action-press.cancel(); } }
+    changed download-state => {
+        if root.dialog-pressed && root.active-dialog == 3 { action-press.cancel(); }
+    }
+    changed update-state => {
+        if root.dialog-pressed && root.active-dialog == 5 { action-press.cancel(); }
+    }
+    changed controller-active => { if !root.controller-active { action-press.cancel(); } }
+    controller-cancel-press => { action-press.cancel(); }
+
+    function press-control(action: ControllerPress) {
+        if !action-press.pressed {
+            root.pending-press = action;
+            action-press.press();
+        }
+    }
+
+    action-press := PressFeedback {
+        released => {
+            if root.pending-press == ControllerPress.dialog {
+                if WindowInfo.menu-open { return; }
+                if ChangelogApi.open { changelog-dialog.accept-selection(); }
+                else if UpdateApi.open { update-dialog.accept-selection(); }
+                else if DialogApi.open { message-dialog.accept-selection(); }
+                else if DownloadApi.open { download-dialog.accept-selection(); }
+                else if root.game-settings-active { game-settings.accept-selection(); }
+                else if SettingsApi.open { launcher-settings.accept-selection(); }
+            } else if !root.any-overlay && !UpdateApi.open && !ChangelogApi.open && !WindowInfo.menu-open {
+                if root.pending-press == ControllerPress.game-settings && AppApi.tab == 0 {
+                    games.controller-settings();
+                } else if root.pending-press == ControllerPress.app-settings {
+                    app-gear.clicked();
+                } else if root.pending-press == ControllerPress.favorite && AppApi.tab == 1 {
+                    music.confirm-favorite();
+                } else if root.pending-press == ControllerPress.page {
+                    if AppApi.tab == 0 { games.controller-accept(); }
+                    if AppApi.tab == 1 { music.controller-accept(); }
+                    if AppApi.tab == 2 { print.controller-accept(); }
+                }
+            }
+        }
+    }
+
+    controller-move(dx, dy) => {
+        if action-press.pressed { return; }
+        if AppApi.tab == 0 { games.controller-move(dx, dy); }
+        if AppApi.tab == 1 { music.controller-move(dx, dy); }
+        if AppApi.tab == 2 { print.controller-move(dx, dy); }
+    }
+    controller-accept => { root.press-control(ControllerPress.page); }
+    controller-settings => { if AppApi.tab == 0 { root.press-control(ControllerPress.game-settings); } }
+    controller-app-settings => { root.press-control(ControllerPress.app-settings); }
+    controller-favorite => {
+        if AppApi.tab == 1 && !root.any-overlay && !root.other-overlay && !WindowInfo.menu-open && !action-press.pressed
+            && music.prepare-favorite() {
+            root.press-control(ControllerPress.favorite);
+        }
+    }
+    controller-dialog-move(dx, dy) => {
+        if action-press.pressed || WindowInfo.menu-open { return; }
+        if ChangelogApi.open { changelog-dialog.move-selection(dx, dy); }
+        else if UpdateApi.open { update-dialog.move-selection(dx, dy); }
+        else if DialogApi.open { if dx != 0 { message-dialog.move-selection(dx); } }
+        else if DownloadApi.open { if dx != 0 { download-dialog.move-selection(dx); } }
+        else if root.game-settings-active { if dy != 0 { game-settings.move-selection(dy); } }
+        else if SettingsApi.open { launcher-settings.move-selection(dx, dy); }
+    }
+    controller-dialog-accept => { root.press-control(ControllerPress.dialog); }
+
     property <length> title-bar-height: self.no-frame ? 36px : 0px;
     property <length> content-height: self.height - title-bar-height;
     property <bool> any-overlay: GamesApi.settings-open || SettingsApi.open || DialogApi.open || DownloadApi.open;
+    private property <bool> other-overlay: SettingsApi.open || DialogApi.open || DownloadApi.open || UpdateApi.open || ChangelogApi.open;
+    changed game-settings-active => {
+        if !root.game-settings-active { keys.focus(); }
+    }
     property <float> page-pos: AppApi.tab;
     animate page-pos { duration: 260ms; easing: Ease.emphasized; }
 
@@ -222,7 +319,8 @@ export component AppWindow inherits Window {
                 y: 10px;
                 enabled: !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
             }
-            GearButton {
+            app-gear := GearButton {
+                controller-pressed: action-press.pressed && root.pending-press == ControllerPress.app-settings;
                 x: parent.width - self.width - 12px;
                 y: (parent.height - self.height) / 2 + 2px;
                 clicked => { SettingsApi.open = true; SettingsApi.page = 2; }
@@ -233,20 +331,27 @@ export component AppWindow inherits Window {
             y: header.y + header.height;
             height: root.height - self.y;
             clip: true;
-            GamesPage {
-                enabled: AppApi.tab == 0 && abs(root.page-pos) < 0.01 && !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
+            games := GamesPage {
+                controller-pressed: root.page-pressed && AppApi.tab == 0;
+                settings-pressed: action-press.pressed && root.pending-press == ControllerPress.game-settings;
+                enabled: AppApi.tab == 0 && !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
                 x: (0 - root.page-pos) * parent.width;
                 width: parent.width;
                 height: parent.height;
                 visible: abs(0 - root.page-pos) < 0.999;
             }
-            MusicPage {
+            music := MusicPage {
+                favorite-pressed: action-press.pressed && root.pending-press == ControllerPress.favorite;
+                controller-pressed: root.page-pressed && AppApi.tab == 1;
+                controller-active: root.controller-active && AppApi.tab == 1;
                 x: (1 - root.page-pos) * parent.width;
                 width: parent.width;
                 height: parent.height;
                 visible: abs(1 - root.page-pos) < 0.999;
             }
-            PrintWorksPage {
+            print := PrintWorksPage {
+                controller-pressed: root.page-pressed && AppApi.tab == 2;
+                controller-active: root.controller-active && AppApi.tab == 2;
                 x: (2 - root.page-pos) * parent.width;
                 width: parent.width;
                 height: parent.height;
@@ -264,29 +369,34 @@ export component AppWindow inherits Window {
             dismiss => { AppApi.scrim-clicked(); }
         }
 
-        popover := GameSettingsPopover {
+        game-settings := GameSettingsDialog {
             shown: GamesApi.settings-open;
-            property <length> right-x: GamesApi.anchor-x + GamesApi.anchor-width + 12px;
-            property <length> left-x: GamesApi.anchor-x - self.width - 12px;
-            property <bool> on-right: right-x + self.width <= root.width - 10px;
-            x: round((on-right ? right-x : max(10px, left-x)) / 1px) * 1px;
-            origin-x: on-right ? 0px : self.width;
-            origin-y: GamesApi.anchor-y + pages.y - self.y + 28px;
-            y: round(max(pages.y + 6px, min(root.height - self.height - 10px, GamesApi.anchor-y + pages.y)) / 1px) * 1px;
+            controller-pressed: root.dialog-pressed && root.game-settings-active;
+            active: root.game-settings-active;
+            width: min(540px, root.width - 48px);
+            height: min(self.content-height, max(0px, root.content-height - 48px));
+            x: round((root.width - self.width) / 2px) * 1px;
+            y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
         }
 
-        SettingsDialog {
+        launcher-settings := SettingsDialog {
             shown: SettingsApi.open;
+            controller-active: root.controller-active && root.active-dialog == 4;
+            controller-pressed: root.dialog-pressed && root.active-dialog == 4;
             x: round((root.width - self.width) / 2px) * 1px;
             y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
         }
 
-        DownloadDialog {
+        download-dialog := DownloadDialog {
+            controller-pressed: root.dialog-pressed && !DialogApi.open;
+            controller-active: root.controller-active && !DialogApi.open && !UpdateApi.open && !ChangelogApi.open;
             x: round((root.width - self.width) / 2px) * 1px;
             y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
         }
 
-        MessageDialog {
+        message-dialog := MessageDialog {
+            controller-pressed: root.dialog-pressed;
+            controller-active: root.controller-active && !UpdateApi.open && !ChangelogApi.open;
             x: round((root.width - self.width) / 2px) * 1px;
             y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
         }
@@ -307,12 +417,16 @@ export component AppWindow inherits Window {
             }
         }
 
-        UpdateDialog {
+        update-dialog := UpdateDialog {
+            controller-active: root.controller-active && root.active-dialog == 5;
+            controller-pressed: root.dialog-pressed && root.active-dialog == 5;
             x: round((root.width - self.width) / 2px) * 1px;
             y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
         }
 
-        ChangelogDialog {
+        changelog-dialog := ChangelogDialog {
+            controller-active: root.controller-active && root.active-dialog == 6;
+            controller-pressed: root.dialog-pressed && root.active-dialog == 6;
             x: round((root.width - self.width) / 2px) * 1px;
             y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
         }
@@ -322,6 +436,7 @@ export component AppWindow inherits Window {
             height: root.title-bar-height;
             title: root.title;
             expanded: AppApi.window-expanded;
+            keyboard-enabled: !root.controller-active;
             minimize => { AppApi.minimize-window(); }
             toggle-maximized => { AppApi.toggle-window-maximized(); }
             close => { AppApi.close-window(); }

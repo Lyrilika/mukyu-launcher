@@ -74,9 +74,10 @@ Download the build for your system from the [latest release](../../releases/late
 
 ### Build from source
 
-**Linux:** needs Rust 1.92+ and the ALSA, fontconfig, xkbcommon and Wayland headers
-(Debian/Ubuntu: `libasound2-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev`,
-Alpine: `alsa-lib-dev fontconfig-dev libxkbcommon-dev wayland-dev`).
+**Linux** needs Rust 1.92+, CMake, a C compiler, and the development packages below. SDL uses the udev and libusb headers for controller discovery.
+
+- Debian/Ubuntu — `libasound2-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev libudev-dev libusb-1.0-0-dev`
+- Alpine — `alsa-lib-dev fontconfig-dev libxkbcommon-dev wayland-dev eudev-dev libusb-dev`
 
 ```bash
 ./scripts/install_thtk.sh
@@ -99,7 +100,7 @@ Get PDFium for your system:
 Then run it with `cargo run --release`, or build an AppImage with
 `bash packaging/appimage/build_appimage.sh`.
 
-**Windows:**
+**Windows** needs Rust 1.92+, CMake, and the MSVC build tools.
 
 ```powershell
 packaging/windows/build_windows_tools.ps1
@@ -110,6 +111,13 @@ packaging/windows/stage.ps1 -Tools .
 Before staging, get PDFium: `bash scripts/fetch_pdfium.sh windows build/pdfium`
 (add `arm64` for ARM or `x86` for 32-bit). Then compile `packaging/windows/installer.iss`
 with Inno Setup.
+
+### Controller fallback
+
+The launcher uses SDL3 for controller input and tries SDL2 if SDL3 cannot start.
+If a controller works better with SDL2, set `MUKYU_CONTROLLER_BACKEND=sdl2` before
+starting the launcher. On Linux, install the SDL2 runtime for your build's
+architecture. On Windows, place the matching `SDL2.dll` next to `MukyuLauncher.exe`.
 
 ## License and third-party notices
 
