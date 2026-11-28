@@ -108,16 +108,15 @@ cargo build --release
 packaging/windows/stage.ps1 -Tools .
 ```
 
-Before staging, get PDFium: `bash scripts/fetch_pdfium.sh windows build/pdfium`
-(add `arm64` for ARM or `x86` for 32-bit). Then compile `packaging/windows/installer.iss`
-with Inno Setup.
+Before staging, get PDFium: 
 
-### Controller fallback
+| System | Command |
+|---|---|
+| x64 | `bash scripts/fetch_pdfium.sh windows build/pdfium` |
+| ARM64 | `bash scripts/fetch_pdfium.sh windows build/pdfium arm64` |
+| x86 (32-bit) | `bash scripts/fetch_pdfium.sh windows build/pdfium x86` |
 
-The launcher uses SDL3 for controller input and tries SDL2 if SDL3 cannot start.
-If a controller works better with SDL2, set `MUKYU_CONTROLLER_BACKEND=sdl2` before
-starting the launcher. On Linux, install the SDL2 runtime for your build's
-architecture. On Windows, place the matching `SDL2.dll` next to `MukyuLauncher.exe`.
+Then compile `packaging/windows/installer.iss` with Inno Setup.
 
 ## License and third-party notices
 
