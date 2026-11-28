@@ -1,5 +1,5 @@
 import { Theme, Ease, Icons } from "theme.slint";
-import { Ico, Btn, Field, ScrollBox, Switch } from "widgets.slint";
+import { Ico, Btn, Field, ScrollBox, Switch, PressFeedback } from "widgets.slint";
 
 export global SettingsApi {
     in-out property <bool> open: false;
@@ -34,6 +34,7 @@ export global SettingsApi {
     callback pick-preset(string);
     callback picker-changed(float, float, float, bool);
     callback hex-entered(string);
+    callback step-hex(int, int);
     callback open-github();
     pure callback hsv-color(float, float, float) -> color;
 }
@@ -42,10 +43,39 @@ component NavButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> active;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback clicked();
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    private property <bool> hot: ta.has-hover || keys.has-focus || controller-focused;
+    private property <bool> down: ta.pressed || key-press.pressed || controller-pressed;
+    key-press := PressFeedback {
+        released => { if keys.has-focus { root.clicked(); } }
+    }
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
     height: 34px;
     border-radius: 10px;
-    background: active ? Theme.alpha(Theme.accent, 0.2) : ta.pressed ? Theme.alpha(Theme.fg, 0.12) : ta.has-hover ? Theme.alpha(Theme.fg, 0.07) : transparent;
+    border-width: controller-focused ? 2px : 0px;
+    border-color: Theme.fg;
+    background: down ? Theme.alpha(Theme.fg, 0.15) : active ? Theme.alpha(Theme.accent, hot ? 0.28 : 0.2)
+        : hot ? Theme.alpha(Theme.fg, 0.07) : transparent;
+    transform-scale: down ? 0.97 : 1;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate transform-scale { duration: down ? 85ms : 220ms; easing: Ease.standard; }
     animate background { duration: 160ms; }
     HorizontalLayout {
         padding-left: 10px;
@@ -55,14 +85,14 @@ component NavButton inherits Rectangle {
             y: (parent.height - self.height) / 2;
             source: root.icon;
             size: 16px;
-            color: root.active || ta.has-hover ? Theme.fg : Theme.fg-dim;
+            color: root.active || root.hot ? Theme.fg : Theme.fg-dim;
         }
         Text {
             text: root.text;
             vertical-alignment: center;
             font-size: Theme.px(13px);
             font-weight: root.active ? 700 : 500;
-            color: root.active || ta.has-hover ? Theme.fg : Theme.fg-dim;
+            color: root.active || root.hot ? Theme.fg : Theme.fg-dim;
             animate color { duration: 160ms; }
         }
     }
@@ -75,7 +105,19 @@ component NavButton inherits Rectangle {
 component Row inherits Rectangle {
     in property <string> title;
     in property <string> desc;
+    in property <bool> controller-focused;
     height: max(40px, txt.preferred-height + 18px);
+    Rectangle {
+        x: 5px;
+        y: 3px;
+        width: parent.width - 10px;
+        height: parent.height - 6px;
+        border-radius: 8px;
+        border-width: root.controller-focused ? 1.5px : 0px;
+        border-color: Theme.alpha(Theme.fg, 0.85);
+        background: root.controller-focused ? Theme.alpha(Theme.accent, 0.08) : transparent;
+        animate background { duration: 150ms; }
+    }
     txt := VerticalLayout {
         x: 14px;
         width: parent.width - 28px - ctrl.width - 12px;
@@ -104,18 +146,38 @@ component Row inherits Rectangle {
 }
 
 component CheckUpdatesButton inherits Rectangle {
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     property <bool> busy: SettingsApi.update-check == 1;
-    property <bool> hovered: ta.has-hover && !busy;
+    property <bool> hovered: !busy && (ta.has-hover || keys.has-focus || controller-focused);
+    private property <bool> down: !busy && (ta.pressed || key-press.pressed || controller-pressed);
+    forward-focus: keys;
+    key-press := PressFeedback {
+        released => { if !root.busy && keys.has-focus { SettingsApi.check-updates(); } }
+    }
+    keys := FocusScope {
+        width: 0;
+        height: 0;
+        enabled: !root.busy;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { key-press.press(); }
+                return accept;
+            }
+            reject
+        }
+    }
     height: 36px;
     width: lay.preferred-width;
     border-radius: 10px;
-    background: ta.pressed && !busy ? Theme.alpha(Theme.accent, 0.32) : hovered ? Theme.alpha(Theme.accent, 0.24) : Theme.alpha(Theme.accent, 0.14);
+    background: down ? Theme.alpha(Theme.accent, 0.32) : hovered ? Theme.alpha(Theme.accent, 0.24) : Theme.alpha(Theme.accent, 0.14);
     border-width: 1px;
-    border-color: hovered ? Theme.alpha(Theme.accent, 0.45) : Theme.alpha(Theme.accent, 0.22);
-    transform-scale: ta.pressed && !busy ? 0.96 : 1;
+    border-color: controller-focused ? Theme.fg : hovered ? Theme.alpha(Theme.accent, 0.45) : Theme.alpha(Theme.accent, 0.22);
+    transform-scale: down ? 0.96 : 1;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     animate background, border-color { duration: 180ms; }
-    animate transform-scale { duration: 240ms; easing: Ease.spring; }
+    animate transform-scale { duration: down ? 85ms : 180ms; easing: ease-out; }
     lay := HorizontalLayout {
         padding-left: 14px;
         padding-right: 16px;
@@ -126,8 +188,8 @@ component CheckUpdatesButton inherits Rectangle {
             size: 16px;
             color: Theme.accent;
             property <angle> spin: root.busy ? mod(animation-tick() / 800ms, 1.0) * 360deg : 0deg;
-            property <angle> nudge: root.hovered ? 60deg : 0deg;
-            animate nudge { duration: 420ms; easing: Ease.spring; }
+            property <angle> nudge: ta.has-hover && !root.controller-focused && !root.busy ? 60deg : 0deg;
+            animate nudge { duration: root.controller-focused ? 0ms : 280ms; easing: ease-out; }
             transform-rotation: self.spin + self.nudge;
             transform-origin: { x: self.width / 2, y: self.height / 2 };
         }
@@ -229,6 +291,8 @@ component Sep inherits Rectangle {
 }
 
 component ModeSelector inherits Rectangle {
+    in property <int> controller-index: -1;
+    in property <bool> controller-pressed;
     width: 2 * 72px + 8px;
     height: 28px + 8px;
     border-radius: 11px;
@@ -242,7 +306,7 @@ component ModeSelector inherits Rectangle {
         height: 28px;
         border-radius: 8px;
         background: Theme.mix(Theme.surface-high, Theme.accent, 0.35);
-        border-width: 1px;
+        border-width: root.controller-index < 0 ? 1px : 0px;
         border-color: Theme.alpha(Theme.accent, 0.35);
         animate x { duration: 200ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
     }
@@ -252,11 +316,27 @@ component ModeSelector inherits Rectangle {
         width: 72px;
         height: 28px;
         property <bool> active: (i == 0) == SettingsApi.dark;
+        property <bool> controller-focused: root.controller-index == i;
+        property <bool> down: mta.pressed || (self.controller-focused && root.controller-pressed);
+        border-radius: 8px;
+        background: self.down ? Theme.alpha(Theme.accent, 0.3) : transparent;
+        transform-scale: self.down ? 0.94 : 1;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate transform-scale, background { duration: 140ms; easing: Ease.standard; }
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: 6px;
+            border-width: parent.controller-focused ? 1.5px : 0px;
+            border-color: Theme.fg;
+        }
         Text {
             text: label;
             font-size: Theme.px(13px);
             font-weight: active ? 800 : 700;
-            color: active || mta.has-hover ? Theme.fg : Theme.fg-dim;
+            color: active || mta.has-hover || parent.controller-focused ? Theme.fg : Theme.fg-dim;
             animate color { duration: 160ms; }
         }
         mta := TouchArea {
@@ -272,19 +352,21 @@ component Swatch inherits Rectangle {
     in property <string> hex;
     in property <color> fill;
     in property <bool> selected;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback clicked();
     width: 30px;
     height: 30px;
     border-radius: 15px;
     border-width: 2px;
-    border-color: selected ? Theme.fg : ta.has-hover ? Theme.alpha(Theme.fg, 0.28) : transparent;
+    border-color: controller-focused ? Theme.fg : selected ? Theme.alpha(Theme.fg, 0.45) : ta.has-hover ? Theme.alpha(Theme.fg, 0.28) : transparent;
     animate border-color { duration: 140ms; }
     Rectangle {
         width: 20px;
         height: 20px;
         border-radius: 10px;
         background: root.fill;
-        transform-scale: ta.pressed ? 0.85 : ta.has-hover ? 1.08 : 1;
+        transform-scale: ta.pressed || root.controller-pressed ? 0.85 : ta.has-hover || root.controller-focused ? 1.16 : 1;
         animate transform-scale { duration: 200ms; easing: Ease.spring; }
     }
     ta := TouchArea {
@@ -294,6 +376,10 @@ component Swatch inherits Rectangle {
 }
 
 component ColorPicker inherits Rectangle {
+    in property <int> controller-row: -1;
+    in property <int> controller-digit: -1;
+    in property <bool> controller-editing;
+    in property <bool> controller-pressed;
     width: 260px;
     height: col.preferred-height + 24px;
     property <bool> dragging-sv;
@@ -306,28 +392,40 @@ component ColorPicker inherits Rectangle {
         sv := Rectangle {
             height: 160px;
             border-radius: 10px;
-            clip: true;
-            background: SettingsApi.hsv-color(SettingsApi.hue, 1, 1);
-            Rectangle { background: @linear-gradient(90deg, #ffffffff 0%, #ffffff00 100%); }
-            Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000ff 100%); }
             Rectangle {
-                x: max(8px, min(parent.width - 8px, SettingsApi.sat * parent.width)) - 9.5px;
-                y: max(8px, min(parent.height - 8px, (1 - SettingsApi.val) * parent.height)) - 9.5px;
-                width: 19px;
-                height: 19px;
-                border-radius: 9.5px;
-                border-width: 1px;
-                border-color: #00000059;
+                border-radius: 10px;
+                clip: true;
+                background: SettingsApi.hsv-color(SettingsApi.hue, 1, 1);
+                Rectangle { background: @linear-gradient(90deg, #ffffffff 0%, #ffffff00 100%); }
+                Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000ff 100%); }
                 Rectangle {
-                    x: 1.5px;
-                    y: 1.5px;
-                    width: 16px;
-                    height: 16px;
-                    border-radius: 8px;
-                    border-width: 3px;
-                    border-color: white;
-                    background: SettingsApi.hsv-color(SettingsApi.hue, SettingsApi.sat, SettingsApi.val);
+                    x: max(8px, min(parent.width - 8px, SettingsApi.sat * parent.width)) - 9.5px;
+                    y: max(8px, min(parent.height - 8px, (1 - SettingsApi.val) * parent.height)) - 9.5px;
+                    width: 19px;
+                    height: 19px;
+                    border-radius: 9.5px;
+                    border-width: 1px;
+                    border-color: #00000059;
+                    Rectangle {
+                        x: 1.5px;
+                        y: 1.5px;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 8px;
+                        border-width: 3px;
+                        border-color: white;
+                        background: SettingsApi.hsv-color(SettingsApi.hue, SettingsApi.sat, SettingsApi.val);
+                    }
                 }
+            }
+            Rectangle {
+                x: -4px;
+                y: -4px;
+                width: parent.width + 8px;
+                height: parent.height + 8px;
+                border-radius: 14px;
+                border-width: root.controller-row == 0 ? (root.controller-editing ? 3px : 2px) : 0px;
+                border-color: root.controller-pressed ? Theme.accent : Theme.fg;
             }
             TouchArea {
                 mouse-cursor: crosshair;
@@ -375,6 +473,15 @@ component ColorPicker inherits Rectangle {
                     background: SettingsApi.hsv-color(SettingsApi.hue, 1, 1);
                 }
             }
+            Rectangle {
+                x: -4px;
+                y: -5px;
+                width: parent.width + 8px;
+                height: parent.height + 10px;
+                border-radius: 12px;
+                border-width: root.controller-row == 1 ? (root.controller-editing ? 3px : 2px) : 0px;
+                border-color: root.controller-pressed ? Theme.accent : Theme.fg;
+            }
             TouchArea {
                 mouse-cursor: pointer;
                 pointer-event(e) => {
@@ -403,6 +510,8 @@ component ColorPicker inherits Rectangle {
                 background: SettingsApi.hsv-color(SettingsApi.hue, SettingsApi.sat, SettingsApi.val);
             }
             Field {
+                controller-focused: root.controller-row == 2;
+                controller-digit: root.controller-digit;
                 h: 32px;
                 radius: 8px;
                 mono: true;
@@ -414,11 +523,130 @@ component ColorPicker inherits Rectangle {
                 accepted(t) => { SettingsApi.hex-entered(t); }
             }
         }
+        if root.controller-row >= 0: Text {
+            text: root.controller-editing ? "A / Cross · Done" : "A / Cross · Adjust";
+            color: Theme.fg-dim;
+            font-size: Theme.px(11px);
+        }
     }
 }
 
 export component SettingsDialog inherits Rectangle {
     in property <bool> shown;
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
+    private property <int> section: 0;
+    private property <[int]> section-pages: [2, 0, 1];
+    private property <bool> content-focused: false;
+    private property <int> content-row: 0;
+    private property <int> content-column: 0;
+    private property <bool> picker-open: SettingsApi.picker-open;
+    private property <int> picker-row: 0;
+    private property <int> picker-digit: 0;
+    private property <bool> picker-editing: false;
+    private property <bool> picker-dirty: false;
+
+    changed shown => {
+        root.reset-focus();
+    }
+    changed controller-active => {
+        if !root.controller-active { root.reset-focus(); }
+    }
+    changed picker-open => {
+        if !root.picker-open { root.finish-picker(); }
+    }
+
+    function reset-focus() {
+        root.section = SettingsApi.page == 0 ? 1 : SettingsApi.page == 1 ? 2 : 0;
+        root.content-focused = false;
+        root.content-row = 0;
+        root.content-column = 0;
+    }
+
+    function enter-section() {
+        SettingsApi.page = root.section-pages[root.section];
+        root.content-focused = true;
+        root.content-row = 0;
+        root.content-column = SettingsApi.page == 0 && !SettingsApi.dark ? 1 : 0;
+    }
+
+    pure function focused-row(page: int, row-index: int) -> bool {
+        return root.controller-active && root.content-focused && !root.picker-open
+            && SettingsApi.page == page && root.content-row == row-index;
+    }
+
+    public function move-selection(dx: int, dy: int) {
+        if root.picker-open && SettingsApi.page == 0 {
+            root.move-picker(dx, dy);
+        } else if !root.content-focused {
+            if dy != 0 { root.section = clamp(root.section + dy, 0, root.section-pages.length - 1); }
+            else if dx > 0 { root.enter-section(); }
+        } else if dy != 0 {
+            let max-row = SettingsApi.page == 2 ? 4 : SettingsApi.page == 0 ? 2 : 0;
+            let next-row = clamp(root.content-row + dy, 0, max-row);
+            if next-row != root.content-row {
+                root.content-row = next-row;
+                root.content-column = SettingsApi.page == 0 && next-row == 0 && !SettingsApi.dark ? 1 : 0;
+            }
+        } else if dx != 0 {
+            let max-cell = SettingsApi.page == 0
+                ? (root.content-row == 0 ? 1 : root.content-row == 1 ? max(0, SettingsApi.presets.length - 1) : 0) : 0;
+            if dx < 0 && root.content-column == 0 { root.content-focused = false; }
+            else { root.content-column = clamp(root.content-column + dx, 0, max-cell); }
+        }
+    }
+
+    public function accept-selection() {
+        if root.picker-open && SettingsApi.page == 0 {
+            if root.picker-editing { root.finish-picker(); }
+            else { root.picker-editing = true; }
+        } else if !root.content-focused {
+            root.enter-section();
+        } else if SettingsApi.page == 2 {
+            if root.content-row == 0 { SettingsApi.set-system-title-bar(!SettingsApi.system-title-bar); }
+            else if root.content-row == 1 { SettingsApi.set-hide-library-view-button(!SettingsApi.hide-library-view-button); }
+            else if root.content-row == 2 { SettingsApi.set-auto-update(!SettingsApi.auto-update); }
+            else if root.content-row == 3 { SettingsApi.set-show-changelog(!SettingsApi.show-changelog); }
+            else if SettingsApi.update-check != 1 { SettingsApi.check-updates(); }
+        } else if SettingsApi.page == 0 {
+            if root.content-row == 0 { SettingsApi.set-dark(root.content-column == 0); }
+            else if root.content-row == 1 && root.content-column < SettingsApi.presets.length { SettingsApi.pick-preset(SettingsApi.presets[root.content-column]); }
+            else if root.content-row == 2 {
+                root.picker-row = 0;
+                root.picker-digit = 0;
+                SettingsApi.picker-open = true;
+            }
+        } else {
+            SettingsApi.open-github();
+        }
+    }
+
+    function move-picker(dx: int, dy: int) {
+        if !root.picker-editing {
+            root.picker-row = clamp(root.picker-row + dy, 0, 2);
+        } else if root.picker-row == 2 {
+            if dx != 0 { root.picker-digit = clamp(root.picker-digit + dx, 0, 5); }
+            else if dy != 0 { SettingsApi.step-hex(root.picker-digit, -dy); }
+        } else if root.picker-row == 0 || dx != 0 {
+            if root.picker-row == 0 {
+                SettingsApi.sat = clamp(SettingsApi.sat + dx * 0.02, 0, 1);
+                SettingsApi.val = clamp(SettingsApi.val - dy * 0.02, 0, 1);
+            } else {
+                SettingsApi.hue = clamp(SettingsApi.hue + dx * 0.01, 0, 1);
+            }
+            root.picker-dirty = true;
+            SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, false);
+        }
+    }
+
+    function finish-picker() {
+        if root.picker-dirty {
+            SettingsApi.picker-changed(SettingsApi.hue, SettingsApi.sat, SettingsApi.val, true);
+        }
+        root.picker-dirty = false;
+        root.picker-editing = false;
+    }
+
     width: 700px;
     height: 470px;
     border-radius: 18px;
@@ -463,18 +691,24 @@ export component SettingsDialog inherits Rectangle {
                 height: self.preferred-height + 10px;
             }
             NavButton {
+                controller-focused: root.controller-active && !root.content-focused && root.section == 0;
+                controller-pressed: root.controller-pressed && self.controller-focused;
                 text: "General";
                 icon: Icons.gear;
                 active: SettingsApi.page == 2;
                 clicked => { SettingsApi.page = 2; }
             }
             NavButton {
+                controller-focused: root.controller-active && !root.content-focused && root.section == 1;
+                controller-pressed: root.controller-pressed && self.controller-focused;
                 text: "Theme";
                 icon: Icons.contrast;
                 active: SettingsApi.page == 0;
                 clicked => { SettingsApi.page = 0; }
             }
             NavButton {
+                controller-focused: root.controller-active && !root.content-focused && root.section == 2;
+                controller-pressed: root.controller-pressed && self.controller-focused;
                 text: "About";
                 icon: Icons.info;
                 active: SettingsApi.page == 1;
@@ -522,8 +756,11 @@ export component SettingsDialog inherits Rectangle {
                 Section {
                     title: "Interface";
                     Row {
+                        controller-focused: root.focused-row(2, 0);
                         title: "Use system title bar";
                         Switch {
+                            controller-focused: root.focused-row(2, 0);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
                             accessible-role: switch;
                             accessible-label: "Use system title bar";
                             accessible-checked: SettingsApi.system-title-bar;
@@ -534,8 +771,11 @@ export component SettingsDialog inherits Rectangle {
                     }
                     Sep { }
                     Row {
+                        controller-focused: root.focused-row(2, 1);
                         title: "Hide Game Library view button";
                         Switch {
+                            controller-focused: root.focused-row(2, 1);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
                             accessible-role: switch;
                             accessible-label: "Hide Game Library view button";
                             accessible-checked: SettingsApi.hide-library-view-button;
@@ -548,18 +788,24 @@ export component SettingsDialog inherits Rectangle {
                 Section {
                     title: "Updates";
                     Row {
+                        controller-focused: root.focused-row(2, 2);
                         title: "Check for updates automatically";
                         desc: "Look for a new version each time Mukyu Launcher starts";
                         Switch {
+                            controller-focused: root.focused-row(2, 2);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
                             checked: SettingsApi.auto-update;
                             toggled(on) => { SettingsApi.set-auto-update(on); }
                         }
                     }
                     Sep { }
                     Row {
+                        controller-focused: root.focused-row(2, 3);
                         title: "Show what's new after updating";
                         desc: "Open the release notes the first time a new version starts";
                         Switch {
+                            controller-focused: root.focused-row(2, 3);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
                             checked: SettingsApi.show-changelog;
                             toggled(on) => { SettingsApi.set-show-changelog(on); }
                         }
@@ -570,7 +816,10 @@ export component SettingsDialog inherits Rectangle {
                     padding-left: 2px;
                     HorizontalLayout {
                         alignment: start;
-                        CheckUpdatesButton { }
+                        CheckUpdatesButton {
+                            controller-focused: root.focused-row(2, 4);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
+                        }
                     }
                     UpdateCheckStatus { }
                 }
@@ -596,7 +845,10 @@ export component SettingsDialog inherits Rectangle {
                     Row {
                         title: "Mode";
                         desc: "Dark or light launcher palette";
-                        ModeSelector { }
+                        ModeSelector {
+                            controller-index: root.focused-row(0, 0) ? root.content-column : -1;
+                            controller-pressed: root.controller-pressed && root.focused-row(0, 0);
+                        }
                     }
                 }
                 accent-section := Section {
@@ -610,6 +862,8 @@ export component SettingsDialog inherits Rectangle {
                                 hex: p;
                                 fill: SettingsApi.preset-colors[i];
                                 selected: SettingsApi.accent == p;
+                                controller-focused: root.focused-row(0, 1) && root.content-column == i;
+                                controller-pressed: root.controller-pressed && self.controller-focused;
                                 clicked => { SettingsApi.pick-preset(p); }
                             }
                         }
@@ -622,9 +876,13 @@ export component SettingsDialog inherits Rectangle {
                             width: 48px;
                             height: 30px;
                             border-radius: 8px;
-                            border-width: 1px;
-                            border-color: pta.has-hover ? Theme.alpha(Theme.accent, 0.45) : Theme.alpha(Theme.fg, 0.12);
-                            background: Theme.alpha(Theme.fg, 0.06);
+                            property <bool> controller-focused: root.focused-row(0, 2);
+                            border-width: self.controller-focused ? 2px : 1px;
+                            border-color: self.controller-focused ? Theme.fg : pta.has-hover ? Theme.alpha(Theme.accent, 0.45) : Theme.alpha(Theme.fg, 0.12);
+                            background: Theme.alpha(Theme.fg, self.controller-focused ? 0.16 : 0.06);
+                            transform-scale: root.controller-pressed && self.controller-focused ? 0.94 : 1;
+                            transform-origin: { x: self.width / 2, y: self.height / 2 };
+                            animate transform-scale { duration: 140ms; easing: Ease.standard; }
                             animate border-color { duration: 150ms; }
                             Rectangle {
                                 width: 30px;
@@ -657,7 +915,12 @@ export component SettingsDialog inherits Rectangle {
                 visible: self.opacity > 0.01;
                 animate opacity, y { duration: 220ms; easing: Ease.emphasized; }
                 TouchArea { }
-                cp := ColorPicker { }
+                cp := ColorPicker {
+                    controller-row: root.controller-active && root.picker-open ? root.picker-row : -1;
+                    controller-editing: root.picker-editing;
+                    controller-digit: root.picker-editing && root.picker-row == 2 ? root.picker-digit : -1;
+                    controller-pressed: root.controller-pressed;
+                }
             }
         }
         about-page := Rectangle {
@@ -708,6 +971,10 @@ export component SettingsDialog inherits Rectangle {
                             pad: 24px;
                             radius: 22px;
                             text: "GitHub";
+                            controller-focused: root.focused-row(1, 0);
+                            controller-pressed: root.controller-pressed && self.controller-focused;
+                            border: self.controller-focused ? Theme.fg : transparent;
+                            border-hover: self.border;
                             has-icon: true;
                             icon: Icons.github;
                             icon-size: 22px;

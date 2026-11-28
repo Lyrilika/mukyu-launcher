@@ -9,6 +9,8 @@ export struct TrackRow {
     active: bool,
 }
 
+enum MusicFocus { source, game, language, favorites, tracks, seek, transport, volume }
+
 export global MusicApi {
     in-out property <int> mode: 0;
     in-out property <string> title: "Game BGM";
@@ -39,6 +41,7 @@ export global MusicApi {
     in-out property <bool> favorites-available: false;
     in-out property <bool> favorites-view: false;
     in-out property <[TrackRow]> tracks;
+    in-out property <int> controller-selection: 0;
     in-out property <int> list-state: 2;
     in-out property <string> list-message: "Select a game to view its music";
     in-out property <int> list-gen: 0;
@@ -105,20 +108,29 @@ component ControlButton inherits Rectangle {
     in property <length> nudge-x: 0px;
     in property <angle> spin: 0deg;
     in property <length> size: 46px;
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
     callback clicked();
-    property <bool> hot: ta.has-hover && enabled;
+    public function activate() {
+        if root.enabled {
+            root.pulses += 1;
+            root.clicked();
+        }
+    }
+    property <bool> hot: enabled && (ta.has-hover || controller-selected);
+    property <bool> down: enabled && (ta.pressed || controller-pressed);
     property <int> pulses: 0;
     width: size;
     height: size;
     border-radius: size / 2;
-    background: active ? (ta.pressed ? Theme.mix(Theme.mu-primary-container, Theme.mu-primary, 0.28) : hot ? Theme.mix(Theme.mu-primary-container, Theme.mu-primary, 0.14) : Theme.mu-primary-container)
-              : ta.pressed && enabled ? Theme.alpha(Theme.mu-primary, 0.26) : hot ? Theme.alpha(Theme.mu-primary, 0.14) : transparent;
+    background: active ? (down ? Theme.mix(Theme.mu-primary-container, Theme.mu-primary, 0.28) : hot ? Theme.mix(Theme.mu-primary-container, Theme.mu-primary, 0.14) : Theme.mu-primary-container)
+              : down ? Theme.alpha(Theme.mu-primary, 0.26) : hot ? Theme.alpha(Theme.mu-primary, 0.14) : transparent;
     opacity: enabled ? 1 : 0.30;
-    animate background { duration: 180ms; }
+    animate background { duration: down ? 85ms : 180ms; }
     animate opacity { duration: 200ms; }
-    transform-scale: ta.pressed && enabled ? 0.94 : 1;
+    transform-scale: down ? 0.94 : 1;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    animate transform-scale { duration: ta.pressed ? 100ms : 320ms; easing: ta.pressed ? ease-out : spring(0.4); }
+    animate transform-scale { duration: down ? 100ms : 320ms; easing: down ? ease-out : spring(0.4); }
     pulse := Replay { gen: root.pulses; length: 360ms; curve: ease-out; }
     Rectangle {
         property <length> spread: 10px * pulse.t;
@@ -134,7 +146,7 @@ component ControlButton inherits Rectangle {
         size: root.icon-size;
         color: root.active ? Theme.mu-on-primary-container : root.hot ? Theme.mu-primary : Theme.mu-text-dim;
         x: (parent.width - self.width) / 2 + (root.hot ? root.nudge-x : 0px);
-        transform-scale: ta.pressed && root.enabled ? 0.82 : root.hot ? 1.12 : 1;
+        transform-scale: root.down ? 0.82 : root.hot ? 1.12 : 1;
         transform-rotation: root.hot ? root.spin : 0deg;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
         animate transform-scale, transform-rotation, x { duration: 200ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.3); }
@@ -143,40 +155,48 @@ component ControlButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => {
-            root.pulses += 1;
-            root.clicked();
-        }
+        clicked => { root.activate(); }
     }
 }
 
 component PlayButton inherits Rectangle {
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
+    private property <bool> hot: enabled && (ta.has-hover || controller-selected);
+    private property <bool> down: enabled && (ta.pressed || controller-pressed);
+    public function activate() {
+        if root.enabled {
+            root.ripples += 1;
+            MusicApi.play-pause();
+        }
+    }
+
     width: 76px;
     height: 76px;
     property <bool> enabled: MusicApi.play-enabled;
     property <int> ripples: 0;
     glow := Rectangle {
         border-radius: 38px;
-        drop-shadow-blur: ta.has-hover ? 34px : MusicApi.playing ? 28px : 26px;
-        drop-shadow-color: Theme.alpha(Theme.mu-primary, ta.has-hover ? 0.52 : MusicApi.playing ? 0.40 : 0.34);
+        drop-shadow-blur: root.hot ? 34px : MusicApi.playing ? 28px : 26px;
+        drop-shadow-color: Theme.alpha(Theme.mu-primary, root.hot ? 0.52 : MusicApi.playing ? 0.40 : 0.34);
         background: Theme.alpha(Theme.mu-primary, 0.01);
         animate drop-shadow-blur, drop-shadow-color { duration: 220ms; }
     }
     face := Rectangle {
         border-radius: MusicApi.playing ? 26px : 38px;
-        background: ta.pressed ? Theme.mu-primary-container : Theme.mu-primary;
+        background: root.down ? Theme.mu-primary-container : Theme.mu-primary;
         opacity: root.enabled ? 1 : 0.5;
         clip: true;
         animate border-radius { duration: 420ms; easing: Ease.soft-spring; }
-        animate background { duration: 180ms; }
+        animate background { duration: root.down ? 85ms : 180ms; }
         icons := Rectangle {
-            transform-scale: ta.pressed ? 0.84 : ta.has-hover ? 1.08 : 1;
+            transform-scale: root.down ? 0.84 : root.hot ? 1.08 : 1;
             transform-origin: { x: self.width / 2, y: self.height / 2 };
-            animate transform-scale { duration: 260ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+            animate transform-scale { duration: root.down ? 85ms : 260ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.3); }
             Ico {
                 source: Icons.play;
                 size: 34px;
-                color: ta.pressed ? Theme.mu-on-primary-container : Theme.mu-on-primary;
+                color: root.down ? Theme.mu-on-primary-container : Theme.mu-on-primary;
                 opacity: MusicApi.playing ? 0 : 1;
                 transform-rotation: MusicApi.playing ? 90deg : 0deg;
                 transform-scale: MusicApi.playing ? 0.3 : 1;
@@ -187,7 +207,7 @@ component PlayButton inherits Rectangle {
             Ico {
                 source: Icons.pause;
                 size: 34px;
-                color: ta.pressed ? Theme.mu-on-primary-container : Theme.mu-on-primary;
+                color: root.down ? Theme.mu-on-primary-container : Theme.mu-on-primary;
                 opacity: MusicApi.playing ? 1 : 0;
                 transform-rotation: MusicApi.playing ? 0deg : -90deg;
                 transform-scale: MusicApi.playing ? 1 : 0.3;
@@ -231,13 +251,20 @@ component PlayButton inherits Rectangle {
             transform-origin: { x: self.width / 2, y: self.height / 2 };
         }
     }
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: face.border-radius + 4px;
+        border-width: root.controller-selected ? 2px : 0px;
+        border-color: Theme.mu-text;
+        animate border-color { duration: 160ms; }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => {
-            root.ripples += 1;
-            MusicApi.play-pause();
-        }
+        clicked => { root.activate(); }
     }
 }
 
@@ -246,6 +273,11 @@ component ProgressSlider inherits Rectangle {
     in property <bool> enabled;
     in property <bool> smooth;
     in property <bool> compact: false;
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
+    border-radius: self.height / 2;
+    border-width: compact && controller-selected ? 2px : 0px;
+    border-color: Theme.mu-text;
     callback committed(float);
     callback preview(float);
     property <bool> dragging: false;
@@ -254,8 +286,8 @@ component ProgressSlider inherits Rectangle {
     animate shown { duration: dragging ? 0ms : (smooth ? 650ms : 180ms); easing: smooth ? cubic-bezier(0.33, 1, 0.68, 1) : linear; }
     height: 30px;
     property <length> track-w: self.width - 12px;
-    property <bool> hot: ta.has-hover && root.enabled;
-    property <bool> down: ta.pressed && root.enabled;
+    property <bool> hot: root.enabled && (ta.has-hover || controller-selected);
+    property <bool> down: root.enabled && (ta.pressed || controller-pressed);
     property <float> hover-frac: max(0, min(1, (ta.mouse-x - 6px) / root.track-w));
     property <length> bar-h: compact ? (down ? 5px : hot ? 6px : 4px) : (down ? 12px : hot ? 14px : 10px);
     animate bar-h { duration: 220ms; easing: Ease.soft-spring; }
@@ -275,7 +307,7 @@ component ProgressSlider inherits Rectangle {
         height: root.bar-h;
         border-radius: self.height / 2;
         background: Theme.alpha(Theme.mu-primary, 0.32);
-        opacity: root.hot ? 1 : 0;
+        opacity: ta.has-hover && root.enabled ? 1 : 0;
         animate width { duration: 140ms; easing: ease-out; }
         animate opacity { duration: 200ms; }
     }
@@ -340,19 +372,39 @@ component ProgressSlider inherits Rectangle {
 component TrackRowItem inherits Rectangle {
     in property <TrackRow> item;
     in property <int> index;
+    in property <bool> controller-selected;
+    in property <bool> favorite-pressed;
+    out property <bool> pointer-hovered: ta.has-hover || sta.has-hover;
+    in property <bool> controller-pressed;
+    private property <bool> hot: ta.has-hover || controller-selected;
+    private property <bool> down: ta.pressed || (controller-pressed && controller-selected);
+    private property <bool> star-hot: sta.has-hover || favorite-pressed;
+    private property <bool> star-down: sta.pressed || favorite-pressed;
     callback activate();
     callback fav(bool);
     property <int> pops: 0;
     height: 48px;
     border-radius: 18px;
-    background: item.active ? Theme.alpha(Theme.mu-primary, 0.16) : ta.pressed ? Theme.alpha(Theme.mu-primary, 0.17) : ta.has-hover ? Theme.alpha(Theme.mu-primary, 0.10) : transparent;
+    background: down ? Theme.alpha(Theme.mu-primary, 0.22)
+        : item.active ? Theme.alpha(Theme.mu-primary, hot ? 0.22 : 0.16)
+        : hot ? Theme.alpha(Theme.mu-primary, 0.10) : transparent;
     animate background { duration: 180ms; }
-    transform-scale: ta.pressed ? 0.975 : 1;
+    transform-scale: down ? 0.975 : 1;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
-    animate transform-scale { duration: ta.pressed ? 120ms : 460ms; easing: ta.pressed ? ease-out : spring(0.4); }
+    animate transform-scale { duration: down ? 85ms : 460ms; easing: down ? ease-out : spring(0.4); }
     property <length> tap-x;
     property <length> tap-y;
     property <int> taps: 0;
+    changed controller-pressed => {
+        if root.controller-pressed && root.controller-selected {
+            root.tap-x = root.width / 2;
+            root.tap-y = root.height / 2;
+            root.taps += 1;
+        }
+    }
+    changed favorite-pressed => {
+        if root.favorite-pressed && !root.item.favorite { root.pops += 1; }
+    }
     tap := Replay { gen: root.taps; length: 680ms; curve: cubic-bezier(0.23, 1, 0.32, 1); }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -431,7 +483,7 @@ component TrackRowItem inherits Rectangle {
                 fg: item.active ? Theme.mu-primary : Theme.mu-text;
                 weight: 700;
                 font-size: Theme.base;
-                active: ta.has-hover || item.active;
+                active: root.hot || item.active;
             }
             Text {
                 text: item.duration;
@@ -444,7 +496,8 @@ component TrackRowItem inherits Rectangle {
             height: 36px;
             y: (parent.height - self.height) / 2;
             border-radius: 18px;
-            background: sta.has-hover ? Theme.alpha(Theme.mu-primary, 0.12) : transparent;
+            background: root.star-down ? Theme.alpha(Theme.mu-primary, 0.22)
+                : root.star-hot ? Theme.alpha(Theme.mu-primary, 0.12) : transparent;
             animate background { duration: 150ms; }
             burst := Replay { gen: root.pops; length: 620ms; curve: cubic-bezier(0.23, 1, 0.32, 1); }
             Rectangle {
@@ -475,13 +528,13 @@ component TrackRowItem inherits Rectangle {
                 height: 18px;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                transform-scale: sta.pressed ? 0.78 : sta.has-hover ? 1.12 : 1;
+                transform-scale: root.star-down ? 0.78 : root.star-hot ? 1.12 : 1;
                 transform-origin: { x: self.width / 2, y: self.height / 2 };
-                animate transform-scale { duration: sta.pressed ? 110ms : 420ms; easing: sta.pressed ? ease-out : spring(0.45); }
+                animate transform-scale { duration: root.star-down ? 110ms : 420ms; easing: root.star-down ? ease-out : spring(0.45); }
                 Ico {
                     source: Icons.star-outline;
                     size: 18px;
-                    color: sta.has-hover ? Theme.mu-primary : Theme.mu-text-dim;
+                    color: root.star-hot ? Theme.mu-primary : Theme.mu-text-dim;
                     opacity: item.favorite ? 0 : 1;
                     transform-scale: item.favorite ? 0.5 : 1;
                     transform-origin: { x: self.width / 2, y: self.height / 2 };
@@ -532,6 +585,12 @@ component LoadingBlob inherits Rectangle {
 
 component TrackPanel inherits Rectangle {
     in property <{width: length, height: length}> window-size;
+    in property <bool> controller-active;
+    in property <MusicFocus> controller-focus;
+    in property <int> favorite-pressed-index: -1;
+    in-out property <int> pointer-track: -1;
+    in property <bool> controller-pressed;
+    public function open-game-menu() { game-menu.show-menu(); }
     border-radius: 28px;
     background: Theme.alpha(Theme.mu-surface-container, 0.92);
     animate background { duration: 500ms; }
@@ -539,7 +598,9 @@ component TrackPanel inherits Rectangle {
     VerticalLayout {
         padding: 18px;
         spacing: 12px;
-        Dropdown {
+        game-menu := Dropdown {
+            selected-by-controller: root.controller-active && root.controller-focus == MusicFocus.game;
+            controller-pressed: root.controller-pressed && root.controller-focus == MusicFocus.game;
             h: 44px;
             centered: false;
             max-popup-height: min(420px, root.height - self.y - self.height - 6px);
@@ -571,11 +632,19 @@ component TrackPanel inherits Rectangle {
                 for label[i] in ["EN", "JP"]: Rectangle {
                     x: i * 44px;
                     width: 44px;
+                    property <bool> hot: lta.has-hover || (root.controller-active
+                        && root.controller-focus == MusicFocus.language && MusicApi.language != i);
+                    background: hot && MusicApi.language != i ? Theme.alpha(Theme.mu-primary,
+                        root.controller-pressed && root.controller-focus == MusicFocus.language ? 0.24 : 0.12) : transparent;
+                    border-radius: 14px;
+                    border-width: root.controller-active && root.controller-focus == MusicFocus.language && MusicApi.language != i ? 2px : 0px;
+                    border-color: Theme.mu-text;
+                    animate background { duration: 150ms; }
                     Text {
                         text: label;
                         font-weight: 700;
                         font-size: Theme.base;
-                        color: MusicApi.language == i ? Theme.mu-on-primary : lta.has-hover ? Theme.mu-text : Theme.mu-text-dim;
+                        color: MusicApi.language == i ? Theme.mu-on-primary : parent.hot ? Theme.mu-text : Theme.mu-text-dim;
                         animate color { duration: 180ms; }
                     }
                     lta := TouchArea {
@@ -596,12 +665,18 @@ component TrackPanel inherits Rectangle {
             animate height { duration: 380ms; easing: Ease.emphasized; }
             animate opacity { duration: 320ms; }
             clip: true;
-            Rectangle {
+            favorite-button := Rectangle {
                 y: MusicApi.favorites-available ? 0px : -10px;
                 animate y { duration: 380ms; easing: Ease.emphasized; }
                 height: 40px;
                 border-radius: 18px;
-                background: MusicApi.favorites-view ? Theme.alpha(Theme.mu-primary, 0.16) : fta.has-hover ? Theme.alpha(Theme.mu-primary, 0.13) : transparent;
+                property <bool> hot: fta.has-hover || (root.controller-active && root.controller-focus == MusicFocus.favorites);
+                property <bool> down: fta.pressed || (root.controller-pressed && root.controller-focus == MusicFocus.favorites);
+                background: down ? Theme.alpha(Theme.mu-primary, 0.23) : hot ? Theme.alpha(Theme.mu-primary, 0.13)
+                    : MusicApi.favorites-view ? Theme.alpha(Theme.mu-primary, 0.16) : transparent;
+                transform-scale: down ? 0.97 : 1;
+                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                animate transform-scale { duration: down ? 85ms : 220ms; easing: Ease.standard; }
                 animate background { duration: 160ms; }
                 HorizontalLayout {
                     padding-left: 10px;
@@ -610,14 +685,14 @@ component TrackPanel inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         source: Icons.star;
                         size: 18px;
-                        color: fta.has-hover || MusicApi.favorites-view ? Theme.mu-primary : Theme.mu-text-dim;
+                        color: favorite-button.hot || MusicApi.favorites-view ? Theme.mu-primary : Theme.mu-text-dim;
                     }
                     Text {
                         text: "Favorites";
                         font-weight: 700;
                         font-size: Theme.base;
                         vertical-alignment: center;
-                        color: fta.has-hover || MusicApi.favorites-view ? Theme.mu-primary : Theme.mu-text-dim;
+                        color: favorite-button.hot || MusicApi.favorites-view ? Theme.mu-primary : Theme.mu-text-dim;
                     }
                 }
                 fta := TouchArea {
@@ -634,8 +709,18 @@ component TrackPanel inherits Rectangle {
             vertical-stretch: 1;
             opacity: swap.t;
             property <length> rise: 12px * (1 - swap.t);
-            if MusicApi.list-state == 0: ScrollBox {
+            if MusicApi.list-state == 0: list-scroll := ScrollBox {
                 y: list.rise;
+                property <int> selection: MusicApi.controller-selection;
+                property <bool> tracks-focused: root.controller-active && root.controller-focus == MusicFocus.tracks;
+                changed tracks-focused => { if self.tracks-focused { self.reveal-selection(); } }
+                changed selection => { self.reveal-selection(); }
+                function reveal-selection() {
+                    let y = self.selection * 52px;
+                    if y < self.offset { self.scroll-to(y); }
+                    if y + 52px > self.offset + self.height { self.scroll-to(y + 52px - self.height); }
+                }
+
                 height: list.height;
                 content-height: MusicApi.tracks.length * 52px;
                 for row[i] in MusicApi.tracks: TrackRowItem {
@@ -643,7 +728,14 @@ component TrackPanel inherits Rectangle {
                     width: parent.width - 4px;
                     item: row;
                     index: i;
-                    activate => { MusicApi.track-activated(i); }
+                    controller-selected: list-scroll.tracks-focused && i == MusicApi.controller-selection;
+                    controller-pressed: root.controller-pressed && root.controller-focus == MusicFocus.tracks && i == MusicApi.controller-selection;
+                    favorite-pressed: root.favorite-pressed-index == i;
+                    changed pointer-hovered => {
+                        if self.pointer-hovered { root.pointer-track = i; }
+                        else if root.pointer-track == i { root.pointer-track = -1; }
+                    }
+                    activate => { MusicApi.controller-selection = i; MusicApi.track-activated(i); }
                     fav(on) => { MusicApi.favorite-toggled(i, on); }
                 }
             }
@@ -688,6 +780,141 @@ component TrackPanel inherits Rectangle {
 }
 
 export component MusicPage inherits Rectangle {
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
+    in property <bool> favorite-pressed;
+    private property <MusicFocus> selection: MusicFocus.source;
+    private property <int> transport-index: 2;
+    private property <bool> volume-slider: false;
+    private property <int> pointer-track: -1;
+    private property <int> pending-favorite: -1;
+    private property <int> list-generation: MusicApi.list-gen;
+    private property <int> favorite-generation: -1;
+    changed list-generation => { root.pointer-track = -1; }
+
+    public function prepare-favorite() -> bool {
+        if !root.has-tracks { return false; }
+        root.pending-favorite = root.controller-active && root.focused-control == MusicFocus.tracks
+            ? clamp(MusicApi.controller-selection, 0, MusicApi.tracks.length - 1) : root.pointer-track;
+        root.favorite-generation = root.list-generation;
+        return root.pending-favorite >= 0 && root.pending-favorite < MusicApi.tracks.length;
+    }
+
+    public function confirm-favorite() {
+        let index = root.pending-favorite;
+        if root.has-tracks && root.favorite-generation == root.list-generation
+            && index >= 0 && index < MusicApi.tracks.length {
+            MusicApi.favorite-toggled(index, !MusicApi.tracks[index].favorite);
+        }
+    }
+
+    private property <bool> has-tracks: root.game && MusicApi.list-state == 0 && MusicApi.tracks.length > 0;
+    private property <bool> has-transport: MusicApi.controls-enabled || MusicApi.play-enabled;
+    private property <MusicFocus> focused-control: !root.game && (selection == MusicFocus.game || selection == MusicFocus.language
+        || selection == MusicFocus.favorites || selection == MusicFocus.tracks) ? MusicFocus.source
+        : selection == MusicFocus.tracks && !has-tracks ? MusicFocus.game
+        : selection == MusicFocus.favorites && !MusicApi.favorites-available ? MusicFocus.language
+        : selection == MusicFocus.seek && !MusicApi.progress-enabled ? player-target
+        : selection == MusicFocus.transport && !has-transport ? MusicFocus.volume
+        : selection;
+    private property <MusicFocus> player-target: has-transport ? MusicFocus.transport : MusicFocus.volume;
+    private property <int> transport-focus: MusicApi.controls-enabled ? transport-index : 2;
+
+    function enter-player(target: MusicFocus) {
+        root.selection = target;
+        if target == MusicFocus.transport { root.transport-index = 2; }
+        if target == MusicFocus.volume { root.volume-slider = false; }
+    }
+
+    public function controller-move(dx: int, dy: int) {
+        if root.focused-control == MusicFocus.source {
+            if dx < 0 || (dy > 0 && !root.game) { root.enter-player(root.player-target); }
+            else if root.game && (dx > 0 || dy > 0) { root.selection = MusicFocus.game; }
+        } else if root.focused-control == MusicFocus.game || root.focused-control == MusicFocus.language
+            || root.focused-control == MusicFocus.favorites || root.focused-control == MusicFocus.tracks {
+            root.move-library(dx, dy);
+        } else {
+            root.move-player(dx, dy);
+        }
+    }
+
+    function move-library(dx: int, dy: int) {
+        root.selection = root.focused-control;
+        if dx < 0 {
+            root.enter-player(root.player-target);
+        } else if dy < 0 {
+            if root.focused-control == MusicFocus.game { root.selection = MusicFocus.source; }
+            else if root.focused-control == MusicFocus.language { root.selection = MusicFocus.game; }
+            else if root.focused-control == MusicFocus.favorites { root.selection = MusicFocus.language; }
+            else if MusicApi.controller-selection > 0 { MusicApi.controller-selection = min(MusicApi.controller-selection - 1, MusicApi.tracks.length - 1); }
+            else { root.selection = MusicApi.favorites-available ? MusicFocus.favorites : MusicFocus.language; }
+        } else if dy > 0 {
+            if root.focused-control == MusicFocus.game { root.selection = MusicFocus.language; }
+            else if root.focused-control == MusicFocus.language && MusicApi.favorites-available { root.selection = MusicFocus.favorites; }
+            else if root.has-tracks {
+                if root.focused-control == MusicFocus.tracks {
+                    MusicApi.controller-selection = min(MusicApi.controller-selection + 1, MusicApi.tracks.length - 1);
+                } else {
+                    root.selection = MusicFocus.tracks;
+                    MusicApi.controller-selection = 0;
+                }
+            }
+        }
+    }
+
+    function move-player(dx: int, dy: int) {
+        root.selection = root.focused-control;
+        if root.focused-control == MusicFocus.seek {
+            if dy < 0 { root.selection = MusicFocus.source; }
+            else if dy > 0 { root.enter-player(root.player-target); }
+        } else if root.focused-control == MusicFocus.transport {
+            if dy < 0 { root.selection = MusicApi.progress-enabled ? MusicFocus.seek : MusicFocus.source; }
+            else if dy > 0 { root.enter-player(MusicFocus.volume); }
+            else if dx != 0 {
+                let last = MusicApi.controls-enabled ? 4 : 2;
+                if dx > 0 && root.transport-focus == last && root.game { root.selection = MusicFocus.game; }
+                else if MusicApi.controls-enabled { root.transport-index = clamp(root.transport-focus + dx, 0, last); }
+            }
+        } else {
+            if dy < 0 {
+                root.enter-player(root.has-transport ? MusicFocus.transport
+                    : MusicApi.progress-enabled ? MusicFocus.seek : MusicFocus.source);
+            } else if dx > 0 && !root.volume-slider {
+                root.volume-slider = true;
+            } else if dx != 0 && root.volume-slider {
+                let volume = clamp(MusicApi.volume + dx * 0.05, 0, 1);
+                MusicApi.volume-changed(volume);
+                MusicApi.volume-committed(volume);
+            }
+        }
+    }
+
+    public function controller-accept() {
+        if root.focused-control == MusicFocus.source { source-menu.show-menu(); }
+        else if root.focused-control == MusicFocus.game { panel.open-game-menu(); }
+        else if root.focused-control == MusicFocus.language {
+            MusicApi.language = 1 - MusicApi.language;
+            MusicApi.language-changed(MusicApi.language);
+        } else if root.focused-control == MusicFocus.favorites { MusicApi.favorites-clicked(); }
+        else if root.focused-control == MusicFocus.tracks {
+            let index = clamp(MusicApi.controller-selection, 0, MusicApi.tracks.length - 1);
+            MusicApi.track-activated(index);
+        } else if root.focused-control == MusicFocus.transport {
+            if root.transport-focus == 0 { shuffle-button.activate(); }
+            else if root.transport-focus == 1 { previous-button.activate(); }
+            else if root.transport-focus == 2 { play-button.activate(); }
+            else if root.transport-focus == 3 { next-button.activate(); }
+            else { repeat-button.activate(); }
+        } else if root.focused-control == MusicFocus.volume {
+            if root.volume-slider { root.volume-slider = false; }
+            else { mute.activate(); }
+        }
+    }
+
+    pure function is-focused(target: MusicFocus) -> bool {
+        return root.controller-active && root.focused-control == target;
+    }
+
     property <bool> game: MusicApi.mode == 0;
     background: @linear-gradient(165deg, Theme.mu-surface-high 0%, Theme.mu-surface 62%);
     clip: true;
@@ -709,12 +936,18 @@ export component MusicPage inherits Rectangle {
         y: 16px;
         width: 230px;
         height: 38px;
-        Dropdown {
+        source-menu := Dropdown {
+            selected-by-controller: root.is-focused(MusicFocus.source);
+            controller-pressed: root.controller-pressed && root.focused-control == MusicFocus.source;
             width: 230px;
             window-size: { width: root.width, height: root.height };
             items: [{ text: "Game BGM", enabled: true }, { text: "Gensokyo Radio", enabled: true }];
             current: MusicApi.mode;
-            selected(i) => { MusicApi.mode = i; MusicApi.mode-changed(i); }
+            selected(i) => {
+                root.selection = MusicFocus.source;
+                MusicApi.mode = i;
+                MusicApi.mode-changed(i);
+            }
         }
     }
 
@@ -724,8 +957,8 @@ export component MusicPage inherits Rectangle {
         width: root.player-w;
         height: root.body-h;
         property <length> fixed-h: info.height + 16px + 54px + 16px + 76px + 4px + 34px + 12px + 16px + 16px;
-        property <length> art-area: max(220px, self.height - fixed-h);
-        property <length> art-size: max(180px, min(self.width, art-area));
+        property <length> art-area: max(0px, self.height - fixed-h);
+        property <length> art-size: min(self.width, art-area);
 
         Enter {
             order: 1;
@@ -757,7 +990,7 @@ export component MusicPage inherits Rectangle {
                     }
                     if !MusicApi.has-art: Ico {
                         source: Icons.music;
-                        size: 96px;
+                        size: min(96px, parent.width / 2);
                         color: Theme.mu-on-primary-container;
                         opacity: 0.65;
                     }
@@ -806,6 +1039,7 @@ export component MusicPage inherits Rectangle {
             y: info.y + info.height + 16px;
             height: 54px;
             ProgressSlider {
+                controller-selected: root.is-focused(MusicFocus.seek);
                 y: 0;
                 value: MusicApi.progress;
                 enabled: MusicApi.progress-enabled;
@@ -838,7 +1072,9 @@ export component MusicPage inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 14px;
-                ControlButton {
+                shuffle-button := ControlButton {
+                    controller-selected: root.is-focused(MusicFocus.transport) && root.transport-focus == 0;
+                    controller-pressed: root.controller-pressed && root.focused-control == MusicFocus.transport && root.transport-focus == 0;
                     y: 15px;
                     icon: Icons.shuffle;
                     active: MusicApi.shuffle;
@@ -846,7 +1082,9 @@ export component MusicPage inherits Rectangle {
                     spin: -12deg;
                     clicked => { MusicApi.shuffle-clicked(); }
                 }
-                ControlButton {
+                previous-button := ControlButton {
+                    controller-selected: root.is-focused(MusicFocus.transport) && root.transport-focus == 1;
+                    controller-pressed: root.controller-pressed && root.focused-control == MusicFocus.transport && root.transport-focus == 1;
                     y: 15px;
                     icon: Icons.skip-back;
                     icon-size: 28px;
@@ -854,8 +1092,13 @@ export component MusicPage inherits Rectangle {
                     nudge-x: -2px;
                     clicked => { MusicApi.previous(); }
                 }
-                PlayButton { }
-                ControlButton {
+                play-button := PlayButton {
+                    controller-selected: root.is-focused(MusicFocus.transport) && root.transport-focus == 2;
+                    controller-pressed: root.controller-pressed && root.focused-control == MusicFocus.transport && root.transport-focus == 2;
+                }
+                next-button := ControlButton {
+                    controller-selected: root.is-focused(MusicFocus.transport) && root.transport-focus == 3;
+                    controller-pressed: root.controller-pressed && root.focused-control == MusicFocus.transport && root.transport-focus == 3;
                     y: 15px;
                     icon: Icons.skip-forward;
                     icon-size: 28px;
@@ -863,7 +1106,9 @@ export component MusicPage inherits Rectangle {
                     nudge-x: 2px;
                     clicked => { MusicApi.next(); }
                 }
-                ControlButton {
+                repeat-button := ControlButton {
+                    controller-selected: root.is-focused(MusicFocus.transport) && root.transport-focus == 4;
+                    controller-pressed: root.controller-pressed && root.focused-control == MusicFocus.transport && root.transport-focus == 4;
                     y: 15px;
                     icon: MusicApi.repeat ? Icons.repeat-one : Icons.repeat;
                     active: MusicApi.repeat;
@@ -881,6 +1126,8 @@ export component MusicPage inherits Rectangle {
             property <float> remembered: 1.0;
             property <length> slider-w: min(260px, self.width - 2 * (34px + 8px));
             mute := ControlButton {
+                controller-selected: root.is-focused(MusicFocus.volume) && !root.volume-slider;
+                controller-pressed: root.controller-pressed && root.focused-control == MusicFocus.volume && !root.volume-slider;
                 x: (parent.width - parent.slider-w) / 2 - 8px - self.width;
                 y: (parent.height - self.height) / 2;
                 size: 34px;
@@ -908,6 +1155,8 @@ export component MusicPage inherits Rectangle {
                     accept
                 }
                 ProgressSlider {
+                    controller-selected: root.is-focused(MusicFocus.volume) && root.volume-slider;
+                    controller-pressed: root.controller-pressed && root.focused-control == MusicFocus.volume && root.volume-slider;
                     x: 0;
                     width: parent.width;
                     y: (parent.height - self.height) / 2;
@@ -947,6 +1196,11 @@ export component MusicPage inherits Rectangle {
     }
 
     panel := TrackPanel {
+        controller-active: root.controller-active && root.game;
+        controller-focus: root.focused-control;
+        favorite-pressed-index: root.favorite-pressed ? root.pending-favorite : -1;
+        pointer-track <=> root.pointer-track;
+        controller-pressed: root.controller-pressed;
         window-size: { width: root.width, height: root.height };
         x: player.x + player.width + root.panel-gap + (1 - root.game-progress) * 60px;
         y: root.body-y;

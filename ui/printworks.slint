@@ -60,9 +60,14 @@ component Chip inherits Rectangle {
 }
 
 component ReadButton inherits Rectangle {
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
     callback clicked();
-    out property <bool> hovered: ta.has-hover;
-    property <bool> down: ta.pressed;
+    accessible-role: button;
+    accessible-label: "Read";
+    accessible-action-default => { root.clicked(); }
+    out property <bool> hovered: ta.has-hover || controller-selected;
+    property <bool> down: ta.pressed || controller-pressed;
     property <int> taps: 0;
     property <length> tap-x;
     property <length> tap-y;
@@ -79,6 +84,13 @@ component ReadButton inherits Rectangle {
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     animate transform-scale { duration: down ? 100ms : 320ms; easing: down ? ease-out : spring(0.4); }
     clip: true;
+    changed controller-pressed => {
+        if root.controller-pressed {
+            root.tap-x = root.width / 2;
+            root.tap-y = root.height / 2;
+            root.taps += 1;
+        }
+    }
     tap := Replay { gen: root.taps; }
     Rectangle {
         background: Theme.on-accent;
@@ -128,9 +140,14 @@ component ReadButton inherits Rectangle {
 }
 
 component DeleteButton inherits Rectangle {
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
     callback clicked();
-    out property <bool> hovered: ta.has-hover;
-    property <bool> down: ta.pressed;
+    accessible-role: button;
+    accessible-label: "Remove download";
+    accessible-action-default => { root.clicked(); }
+    out property <bool> hovered: ta.has-hover || controller-selected;
+    property <bool> down: ta.pressed || controller-pressed;
     width: 36px;
     height: 36px;
     border-radius: self.height / 2;
@@ -163,10 +180,13 @@ component DeleteButton inherits Rectangle {
 component PrintCard inherits Rectangle {
     in property <PrintWorkData> data;
     in property <int> index;
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
+    in property <bool> controller-remove;
     callback read();
     callback delete();
     property <bool> del-hot: false;
-    property <bool> hot: ta.has-hover || read-btn.hovered || del-hot;
+    property <bool> hot: ta.has-hover || read-btn.hovered || del-hot || controller-selected;
     property <length> lift: hot ? -4px : 0px;
     animate lift { duration: 320ms; easing: spring(0.2); }
     property <bool> shown: PrintApi.appeared;
@@ -270,10 +290,14 @@ component PrintCard inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 read-btn := ReadButton {
+                    controller-selected: root.controller-selected && !root.controller-remove;
+                    controller-pressed: root.controller-pressed && !root.controller-remove;
                     clicked => { root.read(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 if data.downloaded: DeleteButton {
+                    controller-selected: root.controller-selected && root.controller-remove;
+                    controller-pressed: root.controller-pressed && root.controller-remove;
                     changed hovered => { root.del-hot = self.hovered; }
                     clicked => { root.delete(); }
                 }
@@ -283,6 +307,37 @@ component PrintCard inherits Rectangle {
 }
 
 export component PrintWorksPage inherits Rectangle {
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
+    private property <int> selection: 0;
+    private property <int> selected-index: clamp(selection, 0, max(0, PrintApi.items.length - 1));
+    private property <bool> remove-focused: false;
+    private property <bool> can-remove: PrintApi.items.length > 0 && PrintApi.items[selected-index].downloaded;
+    changed can-remove => { if !root.can-remove { root.remove-focused = false; } }
+
+    public function controller-move(dx: int, dy: int) {
+        if PrintApi.items.length == 0 { return; }
+        if dy != 0 {
+            let next = clamp(root.selected-index + dy, 0, PrintApi.items.length - 1);
+            if next != root.selected-index {
+                root.selection = next;
+                root.remove-focused = false;
+            }
+        } else if dx != 0 {
+            root.remove-focused = dx > 0 && root.can-remove;
+        }
+    }
+
+    public function controller-accept() {
+        if PrintApi.items.length == 0 { return; }
+        if root.remove-focused && root.can-remove {
+            root.remove-focused = false;
+            PrintApi.delete(root.selected-index);
+        } else {
+            PrintApi.read(root.selected-index);
+        }
+    }
+
     background: Theme.bg;
     animate background { duration: 300ms; }
     property <length> gap: 14px;
@@ -295,7 +350,7 @@ export component PrintWorksPage inherits Rectangle {
         font-weight: 700;
         color: Theme.fg;
     }
-    ScrollBox {
+    scroller := ScrollBox {
         y: header.y + header.preferred-height + 10px;
         height: root.height - self.y;
         content-height: col.preferred-height;
@@ -310,7 +365,18 @@ export component PrintWorksPage inherits Rectangle {
             for item[i] in PrintApi.items: PrintCard {
                 data: item;
                 index: i;
-                read => { PrintApi.read(i); }
+                controller-selected: root.controller-active && root.selected-index == i;
+                controller-pressed: root.controller-pressed && root.selected-index == i;
+                controller-remove: root.remove-focused && root.can-remove;
+                changed controller-selected => {
+                    if self.controller-selected {
+                        if self.y < scroller.offset { scroller.scroll-to(self.y); }
+                        if self.y + self.height > scroller.offset + scroller.height {
+                            scroller.scroll-to(self.y + self.height - scroller.height);
+                        }
+                    }
+                }
+                read => { root.selection = i; root.remove-focused = false; PrintApi.read(i); }
                 delete => { PrintApi.delete(i); }
             }
         }

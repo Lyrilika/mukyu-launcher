@@ -15,3 +15,8 @@ rustflags = ["-C", "target-feature=-crt-static"]
 
 [target.i686-unknown-linux-musl]
 rustflags = ["-C", "target-feature=-crt-static"]
+
+[env]
+CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc = { value = "packaging/windows/sdl3.cmake", relative = true }
+CMAKE_TOOLCHAIN_FILE_i686_pc_windows_msvc = { value = "packaging/windows/sdl3.cmake", relative = true }
+CMAKE_TOOLCHAIN_FILE_aarch64_pc_windows_msvc = { value = "packaging/windows/sdl3.cmake", relative = true }

@@ -63,6 +63,23 @@ component Card inherits Rectangle {
 }
 
 export component MessageDialog inherits Card {
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
+    private property <int> selection: DialogApi.cancel-index;
+    changed shown => { root.selection = DialogApi.cancel-index; }
+    private property <string> message: DialogApi.message;
+    changed message => { root.selection = DialogApi.cancel-index; }
+
+    public function move-selection(step: int) {
+        root.selection = clamp(root.selection + step, 0, max(0, DialogApi.buttons.length - 1));
+    }
+
+    public function accept-selection() {
+        if DialogApi.buttons.length > 0 {
+            DialogApi.response(clamp(root.selection, 0, DialogApi.buttons.length - 1));
+        }
+    }
+
     shown: DialogApi.open;
     width: 400px;
     height: lay.preferred-height;
@@ -85,6 +102,8 @@ export component MessageDialog inherits Card {
             for b[i] in DialogApi.buttons: DialogButtonView {
                 text: b.text;
                 role: b.role;
+                controller-focused: root.controller-active && i == root.selection;
+                controller-pressed: root.controller-pressed && i == root.selection;
                 clicked => { DialogApi.response(i); }
             }
         }
@@ -92,6 +111,22 @@ export component MessageDialog inherits Card {
 }
 
 export component DownloadDialog inherits Card {
+    in property <bool> controller-active;
+    in property <bool> controller-pressed;
+    private property <int> selection: 0;
+    private property <int> state: DownloadApi.state;
+    changed shown => { root.selection = DownloadApi.state == 1 ? 0 : 1; }
+    changed state => { root.selection = root.state == 1 ? 0 : 1; }
+
+    public function move-selection(step: int) {
+        root.selection = clamp(root.selection + step, 0, DownloadApi.state == 1 ? 0 : 1);
+    }
+
+    public function accept-selection() {
+        if root.selection == 1 && DownloadApi.state != 1 { DownloadApi.action(); }
+        else { DownloadApi.cancel(); }
+    }
+
     shown: DownloadApi.open;
     width: 460px;
     height: lay.preferred-height;
@@ -138,11 +173,15 @@ export component DownloadDialog inherits Card {
             DialogButtonView {
                 text: DownloadApi.state == 2 ? "Close" : "Cancel";
                 role: 2;
+                controller-focused: root.controller-active && root.selection == 0;
+                controller-pressed: root.controller-pressed && root.selection == 0;
                 clicked => { DownloadApi.cancel(); }
             }
             if DownloadApi.state != 1: DialogButtonView {
                 text: DownloadApi.state == 0 ? "Download" : DownloadApi.state == 2 ? "Read now" : "Retry";
                 role: 0;
+                controller-focused: root.controller-active && root.selection == 1;
+                controller-pressed: root.controller-pressed && root.selection == 1;
                 clicked => { DownloadApi.action(); }
             }
         }

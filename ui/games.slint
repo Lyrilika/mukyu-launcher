@@ -1,5 +1,5 @@
 import { Theme, Ease, Icons } from "theme.slint";
-import { Ico, Btn, Field, ProgressTrack, ScrollBox, Dropdown, MenuItem, WrapText, WindowInfo } from "widgets.slint";
+import { Ico, IconBtn, Btn, Field, ProgressTrack, ScrollBox, Dropdown, MenuItem, WrapText, WindowInfo } from "widgets.slint";
 import { SettingsApi } from "settings.slint";
 
 export struct GameCardData {
@@ -29,7 +29,16 @@ export global GamesApi {
 
     in-out property <bool> settings-open: false;
     in-out property <int> settings-index: -1;
+    in-out property <bool> controller-active: false;
+    callback card-clicked(int);
+    callback open-settings(int);
+}
+
+export global GameSettingsApi {
+    callback close();
+    in-out property <bool> picker-open: false;
     in-out property <string> settings-title;
+    in-out property <string> picker-error;
     in-out property <string> playtime;
     in-out property <bool> pc98: false;
     in-out property <bool> windows: false;
@@ -49,13 +58,6 @@ export global GamesApi {
     in-out property <bool> exe-exists: false;
     in-out property <string> launch-options;
     in-out property <string> dosbox-status;
-    in-out property <length> anchor-x;
-    in-out property <length> anchor-y;
-    in-out property <length> anchor-width: 210px;
-
-    callback card-clicked(int);
-    callback open-settings(int);
-    callback close-settings();
     callback runner-changed(int);
     callback download-ge();
     callback change-exe();
@@ -69,34 +71,37 @@ component SettingsCog inherits Rectangle {
     in property <bool> open;
     in property <bool> blocked;
     in property <bool> always-visible: false;
+    in property <bool> controller-pressed;
     callback clicked();
+    private property <bool> down: !blocked && (ta.pressed || controller-pressed);
+    private property <bool> hot: !blocked && (ta.has-hover || keys.has-focus || controller-pressed);
     out property <bool> hovered: ta.has-hover;
     property <bool> shown: always-visible || ((card-hover || ta.has-hover) && !blocked) || open;
     width: 34px;
     height: 34px;
     border-radius: open ? 10px : self.width / 2;
-    border-width: always-visible || keys.has-focus ? 1px : 0px;
-    border-color: keys.has-focus ? Theme.accent : Theme.alpha(Theme.fg, 0.14);
+    border-width: always-visible ? 1px : 0px;
+    border-color: Theme.alpha(Theme.fg, 0.14);
     background: open ? Theme.accent
-        : always-visible ? Theme.alpha(Theme.fg, ta.pressed ? 0.15 : ta.has-hover ? 0.11 : 0.06)
-        : ta.has-hover ? #000000b8 : #00000080;
+        : always-visible ? Theme.alpha(Theme.fg, root.down ? 0.15 : root.hot ? 0.11 : 0.06)
+        : root.hot ? #000000b8 : #00000080;
     opacity: shown ? 1 : 0;
-    transform-scale: !shown ? 0.5 : ta.pressed ? 0.86 : ta.has-hover ? 1.1 : 1.0;
+    transform-scale: !shown ? 0.5 : root.down ? 0.86 : root.hot ? 1.1 : 1.0;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     animate opacity { duration: 180ms; easing: ease; }
     animate background { duration: 220ms; }
     animate border-radius { duration: 280ms; easing: Ease.standard; }
-    animate transform-scale { duration: 420ms; easing: Ease.spring; }
+    animate transform-scale { duration: root.down ? 85ms : 420ms; easing: root.down ? ease-out : Ease.spring; }
     forward-focus: keys;
 
     Ico {
         source: Icons.gear;
         size: root.always-visible ? 19px : 16px;
         color: root.open ? Theme.on-accent : root.always-visible ? Theme.fg : white;
-        transform-rotation: root.open ? 180deg : ta.pressed ? 90deg : ta.has-hover ? 60deg : 0deg;
-        transform-scale: ta.pressed && !root.open ? 0.85 : 1;
+        transform-rotation: root.open ? 180deg : root.down ? 90deg : root.hot ? 60deg : 0deg;
+        transform-scale: root.down && !root.open ? 0.85 : 1;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
-        animate transform-rotation, transform-scale { duration: 560ms; easing: Ease.standard; }
+        animate transform-rotation, transform-scale { duration: root.down ? 95ms : 560ms; easing: Ease.standard; }
     }
     keys := FocusScope {
         enabled: root.always-visible && !root.blocked;
@@ -140,12 +145,16 @@ export component GameCard inherits Rectangle {
     in property <int> index;
     in property <bool> running;
     in property <bool> settings-active;
+    in property <bool> controller-selected;
+    in property <bool> controller-pressed;
+    in property <bool> settings-pressed;
     in property <bool> blocked;
     callback clicked();
     callback cog-clicked();
 
-    property <bool> hot: ((ta.has-hover || cog.hovered) && !blocked) || settings-active;
-    property <bool> pressing: false;
+    property <bool> hot: ((ta.has-hover || cog.hovered) && !blocked) || settings-active || controller-selected;
+    property <bool> pointer-pressing: false;
+    property <bool> pressing: pointer-pressing || controller-pressed;
     property <int> appear-step: min(mod(index, 8) + floor(index / 8), 10);
 
     width: 210px;
@@ -171,7 +180,7 @@ export component GameCard inherits Rectangle {
             border-color: root.hot ? Theme.alpha(Theme.accent, data.has-exe ? 0.6 : 0.55) : Theme.alpha(Theme.fg, data.has-exe ? 0.12 : 0.07);
             background: root.hot ? Theme.alpha(Theme.fg, data.has-exe ? 0.08 : 0.07) : Theme.alpha(Theme.fg, data.has-exe ? 0.05 : 0.035);
             opacity: !data.has-exe && !root.hot ? 0.72 : 1;
-            animate y, transform-scale { duration: 420ms; easing: Ease.lift; }
+            animate y, transform-scale { duration: root.pressing ? 85ms : 420ms; easing: Ease.lift; }
             animate background, border-color, opacity { duration: 260ms; easing: ease; }
 
             cover-shadow := Rectangle {
@@ -251,10 +260,10 @@ export component GameCard inherits Rectangle {
                 mouse-cursor: pointer;
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                        root.pressing = true;
+                        root.pointer-pressing = true;
                         press-timer.running = true;
                     } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
-                        root.pressing = false;
+                        root.pointer-pressing = false;
                     }
                 }
                 clicked => { root.clicked(); }
@@ -263,12 +272,13 @@ export component GameCard inherits Rectangle {
                 interval: 450ms;
                 running: false;
                 triggered => {
-                    root.pressing = false;
+                    root.pointer-pressing = false;
                     self.running = false;
                 }
             }
 
             cog := SettingsCog {
+                controller-pressed: root.settings-pressed;
                 x: cover.x + cover.width - self.width - 8px;
                 y: cover.y + 8px;
                 card-hover: ta.has-hover || root.hot;
@@ -412,147 +422,305 @@ component SettingsLabel inherits Text {
     color: Theme.alpha(Theme.fg, 0.6);
 }
 
-export component GameSettingsPopover inherits Rectangle {
+component GameSettingsButton inherits Btn {
+    in property <bool> selected: false;
+    callback reveal(length, length);
+    controller-focused: selected;
+    changed selected => { if root.selected { root.reveal(root.absolute-position.y, root.height); } }
+}
+
+export component GameSettingsDialog inherits Rectangle {
     in property <bool> shown;
-    property <bool> visible-anim: shown;
-    width: 330px;
-    height: body.preferred-height;
-    border-radius: 16px;
-    background: Theme.mix(Theme.bg, Theme.accent, 0.07);
-    drop-shadow-blur: 42px;
-    drop-shadow-offset-y: 18px;
-    drop-shadow-color: #0000006b;
-    in property <length> origin-x: self.width / 2;
-    in property <length> origin-y: 0px;
+    in property <bool> active;
+    in property <bool> controller-pressed;
+    out property <length> content-height: header.height + body.preferred-height;
+    private property <int> reset-generation: 0;
+    private property <int> runner-request: 0;
+    private property <int> selection: -1;
+    private property <bool> has-runner: !GameSettingsApi.pc98 && !GameSettingsApi.windows;
+    private property <bool> has-download: GameSettingsApi.pc98
+        || (has-runner && GameSettingsApi.ge-available && !GameSettingsApi.ge-busy);
+    private property <int> download-index: has-runner ? 1 : 0;
+    private property <int> file-index: download-index + (has-download ? 1 : 0);
+    private property <int> remove-index: file-index + 1;
+    private property <int> options-index: remove-index + (GameSettingsApi.exe-exists ? 1 : 0);
+    private property <int> close-index: options-index + (GameSettingsApi.pc98 ? 0 : 1);
+    border-radius: 18px;
+    clip: true;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: Theme.alpha(Theme.fg, 0.08);
+    drop-shadow-blur: 48px;
+    drop-shadow-offset-y: 20px;
+    drop-shadow-color: #00000080;
     opacity: shown ? 1 : 0;
-    transform-scale: shown ? 1 : 0.88;
-    transform-origin: { x: root.origin-x, y: max(0px, min(self.height, root.origin-y)) };
-    animate opacity { duration: shown ? 150ms : 110ms; easing: shown ? ease-out : cubic-bezier(0.3, 0, 0.8, 0.15); }
-    animate transform-scale { duration: shown ? 400ms : 140ms; easing: shown ? spring(0.25) : cubic-bezier(0.3, 0, 0.8, 0.15); }
+    transform-scale: shown ? 1 : 0.94;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate opacity { duration: shown ? 160ms : 120ms; easing: shown ? ease-out : cubic-bezier(0.3, 0, 0.8, 0.15); }
+    animate transform-scale { duration: shown ? 420ms : 140ms; easing: shown ? spring(0.22) : cubic-bezier(0.3, 0, 0.8, 0.15); }
+    animate background { duration: 300ms; }
     visible: self.opacity > 0.01;
 
-    TouchArea { }
-    body := VerticalLayout {
-        padding: 14px;
-        spacing: 10px;
-        WrapText {
-            text: GamesApi.settings-title;
-            font-size: Theme.base * 1.25;
-            weight: 800;
+    changed active => {
+        root.selection = -1;
+        root.reset-generation += 1;
+        if root.active { keys.focus(); }
+    }
+    changed shown => { if root.shown { scroll.scroll-to(0px); } }
+    changed file-index => { root.selection = -1; }
+    changed options-index => { root.selection = -1; }
+    changed close-index => { root.selection = -1; }
+
+    public function move-selection(step: int) {
+        if !root.active || GameSettingsApi.picker-open { return; }
+        keys.focus();
+        root.selection = root.selection < 0
+            ? (step < 0 ? root.close-index : 0)
+            : mod(root.selection + step, root.close-index + 1);
+    }
+
+    public function accept-selection() {
+        if !root.active || GameSettingsApi.picker-open || root.selection < 0 { return; }
+        if root.selection == root.close-index {
+            GameSettingsApi.close();
+        } else if root.has-runner && root.selection == 0 {
+            root.runner-request += 1;
+        } else if root.has-download && root.selection == root.download-index {
+            if GameSettingsApi.pc98 { GameSettingsApi.download-dosbox(); }
+            else { GameSettingsApi.download-ge(); }
+        } else if root.selection == root.file-index {
+            GameSettingsApi.change-exe();
+        } else if GameSettingsApi.exe-exists && root.selection == root.remove-index {
+            GameSettingsApi.remove-exe();
+        } else if !GameSettingsApi.pc98 && root.selection == root.options-index {
+            GameSettingsApi.options-committed(GameSettingsApi.launch-options);
         }
-        if GamesApi.playtime != "": HorizontalLayout {
-            alignment: start;
-            Rectangle {
-                width: pt.preferred-width + 20px;
-                height: pt.preferred-height + 6px;
-                border-radius: 6px;
-                background: Theme.alpha(Theme.accent, 0.16);
-                pt := Text {
-                    text: GamesApi.playtime;
-                    color: Theme.accent;
-                    font-weight: 700;
+    }
+
+    function reveal(y: length, height: length) {
+        let local = y - scroll.absolute-position.y + scroll.offset;
+        if local < scroll.offset { scroll.scroll-to(local - 8px); }
+        else if local + height > scroll.offset + scroll.height {
+            scroll.scroll-to(local + height - scroll.height + 8px);
+        }
+    }
+
+    keys := FocusScope {
+        enabled: root.active;
+        key-pressed(event) => {
+            if !root.active || GameSettingsApi.picker-open || WindowInfo.menu-open { return reject; }
+            if event.text == Key.Escape { GameSettingsApi.close(); return accept; }
+            if event.text == Key.Tab {
+                root.move-selection(event.modifiers.shift ? -1 : 1);
+                return accept;
+            }
+            if event.text == Key.Return && root.selection >= 0 {
+                if !event.repeat { root.accept-selection(); }
+                return accept;
+            }
+            reject
+        }
+
+        TouchArea { enabled: root.active; }
+
+        header := Rectangle {
+            y: 0px;
+            height: max(58px, heading.preferred-height + 30px);
+            heading := WrapText {
+                x: 22px;
+                y: 15px;
+                width: parent.width - 70px;
+                text: GameSettingsApi.settings-title;
+                font-size: Theme.px(21px);
+                weight: 800;
+                ink: Theme.fg;
+            }
+            IconBtn {
+                x: parent.width - 40px;
+                y: 10px;
+                size: 30px;
+                radius: 15px;
+                icon: Icons.close;
+                icon-size: 16px;
+                fg: Theme.fg-dim;
+                controller-focused: root.active && root.selection == root.close-index;
+                controller-pressed: root.controller-pressed && self.controller-focused;
+                enabled: root.active && !GameSettingsApi.picker-open;
+                accessible-role: button;
+                accessible-label: "Close game settings";
+                accessible-action-default => { if self.enabled { GameSettingsApi.close(); } }
+                clicked => { GameSettingsApi.close(); }
+            }
+        }
+
+        scroll := ScrollBox {
+            y: header.y + header.height;
+            height: max(0px, root.height - self.y);
+            interactive: root.active && !GameSettingsApi.picker-open;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                width: scroll.width;
+                height: self.preferred-height;
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-bottom: 22px;
+                spacing: 10px;
+                if GameSettingsApi.picker-error != "": WrapText {
+                    text: GameSettingsApi.picker-error;
+                    ink: Theme.danger-text;
                     font-size: Theme.base;
                 }
-            }
-        }
-        if GamesApi.pc98: VerticalLayout {
-            spacing: 10px;
-            WrapText {
-                text: GamesApi.dosbox-status;
-                font-size: Theme.base * 1.1;
-            }
-            Btn {
-                text: "Download DOSBox-X";
-                font-size: Theme.base * 1.1;
-                clicked => { GamesApi.download-dosbox(); }
-            }
-            Btn {
-                text: GamesApi.exe-exists ? "Change ROM (.hdi/.nhd/.fdi/.img/.d88)…" : "Add ROM (.hdi/.nhd/.fdi/.img/.d88)…";
-                font-size: Theme.base * 1.1;
-                clicked => { GamesApi.change-exe(); }
-            }
-            if GamesApi.exe-exists: Btn {
-                text: "Remove ROM";
-                font-size: Theme.base * 1.1;
-                bg: Theme.alpha(Theme.danger, 0.12);
-                bg-hover: Theme.danger;
-                fg: Theme.danger-text;
-                fg-hover: white;
-                clicked => { GamesApi.remove-exe(); }
-            }
-        }
-        if !GamesApi.pc98: VerticalLayout {
-            spacing: 10px;
-            if !GamesApi.windows: VerticalLayout {
-                spacing: 10px;
-                SettingsLabel { text: "Runner:"; }
-                Dropdown {
-                    h: 40px;
-                    radius: 10px;
-                    centered: false;
-                    font-size: Theme.base * 1.15;
-                    items: GamesApi.runner-items;
-                    current: GamesApi.runner;
-                    bg: Theme.alpha(Theme.accent, 0.14);
-                    fg: Theme.fg;
-                    hover-tint: Theme.alpha(Theme.accent, 0.10);
-                    popup-bg: Theme.mix(Theme.surface-high, Theme.accent, 0.08);
-                    popup-fg: Theme.fg;
-                    popup-selected: Theme.alpha(Theme.accent, 0.22);
-                    popup-selected-fg: Theme.fg;
-                    popup-hover: Theme.alpha(Theme.accent, 0.12);
-                    popup-radius: 14px;
-                    row-radius: 10px;
-                    min-popup-width: 160px;
-                    selected(i) => { GamesApi.runner = i; GamesApi.runner-changed(i); }
-                }
-                if GamesApi.ge-available: WrapText {
-                    text: GamesApi.ge-status;
-                    ink: GamesApi.ge-busy ? Theme.accent : Theme.fg;
-                    font-size: Theme.base * 1.1;
-                }
-                if GamesApi.ge-available: Btn {
-                    text: "Download / update " + GamesApi.managed-runner;
-                    font-size: Theme.base * 1.1;
-                    enabled: !GamesApi.ge-busy;
-                    clicked => { GamesApi.download-ge(); }
-                }
-                if GamesApi.ge-available && GamesApi.ge-progress-visible: VerticalLayout {
-                    spacing: 4px;
-                    if GamesApi.ge-show-bar: ProgressTrack {
-                        value: GamesApi.ge-progress;
-                        pulse: GamesApi.ge-busy && GamesApi.ge-pulse;
-                    }
-                    Text {
-                        text: GamesApi.ge-progress-text;
-                        horizontal-alignment: center;
-                        font-size: Theme.base * 0.9;
-                        color: GamesApi.ge-progress-failed ? Theme.danger-text : Theme.fg-dim;
+                if GameSettingsApi.playtime != "": HorizontalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: pt.preferred-width + 20px;
+                        height: pt.preferred-height + 6px;
+                        border-radius: 6px;
+                        background: Theme.alpha(Theme.accent, 0.16);
+                        pt := Text {
+                            text: GameSettingsApi.playtime;
+                            color: Theme.accent;
+                            font-weight: 700;
+                            font-size: Theme.base;
+                        }
                     }
                 }
+                if GameSettingsApi.pc98: VerticalLayout {
+                    spacing: 10px;
+                    WrapText {
+                        text: GameSettingsApi.dosbox-status;
+                        font-size: Theme.base * 1.1;
+                    }
+                    GameSettingsButton {
+                        selected: root.active && root.selection == root.download-index;
+                        controller-pressed: root.controller-pressed && self.selected;
+                        reveal(y, h) => { root.reveal(y, h); }
+                        text: "Download DOSBox-X";
+                        font-size: Theme.base * 1.1;
+                        clicked => { GameSettingsApi.download-dosbox(); }
+                    }
+                    GameSettingsButton {
+                        selected: root.active && root.selection == root.file-index;
+                        controller-pressed: root.controller-pressed && self.selected;
+                        reveal(y, h) => { root.reveal(y, h); }
+                        text: GameSettingsApi.exe-exists ? "Change ROM (.hdi/.nhd/.fdi/.img/.d88)…" : "Add ROM (.hdi/.nhd/.fdi/.img/.d88)…";
+                        font-size: Theme.base * 1.1;
+                        clicked => { GameSettingsApi.change-exe(); }
+                    }
+                    if GameSettingsApi.exe-exists: GameSettingsButton {
+                        selected: root.active && root.selection == root.remove-index;
+                        controller-pressed: root.controller-pressed && self.selected;
+                        reveal(y, h) => { root.reveal(y, h); }
+                        text: "Remove ROM";
+                        font-size: Theme.base * 1.1;
+                        bg: Theme.alpha(Theme.danger, 0.12);
+                        bg-hover: Theme.danger;
+                        fg: Theme.danger-text;
+                        fg-hover: white;
+                        clicked => { GameSettingsApi.remove-exe(); }
+                    }
+                }
+                if !GameSettingsApi.pc98: VerticalLayout {
+                    spacing: 10px;
+                    if !GameSettingsApi.windows: VerticalLayout {
+                        spacing: 10px;
+                        SettingsLabel { text: "Runner:"; }
+                        Dropdown {
+                            reset-generation: root.reset-generation;
+                            open-request: root.runner-request;
+                            selected-by-controller: root.active && root.selection == 0;
+                            controller-pressed: root.controller-pressed && self.selected-by-controller;
+                            changed selected-by-controller => {
+                                if self.selected-by-controller { root.reveal(self.absolute-position.y, self.height); }
+                            }
+                            h: 40px;
+                            radius: 10px;
+                            centered: false;
+                            font-size: Theme.base * 1.15;
+                            items: GameSettingsApi.runner-items;
+                            current: GameSettingsApi.runner;
+                            bg: Theme.alpha(Theme.accent, 0.14);
+                            fg: Theme.fg;
+                            hover-tint: Theme.alpha(Theme.accent, 0.10);
+                            popup-bg: Theme.mix(Theme.surface-high, Theme.accent, 0.08);
+                            popup-fg: Theme.fg;
+                            popup-selected: Theme.alpha(Theme.accent, 0.22);
+                            popup-selected-fg: Theme.fg;
+                            popup-hover: Theme.alpha(Theme.accent, 0.12);
+                            popup-radius: 14px;
+                            row-radius: 10px;
+                            min-popup-width: 160px;
+                            selected(i) => { GameSettingsApi.runner = i; GameSettingsApi.runner-changed(i); }
+                        }
+                        if GameSettingsApi.ge-available: WrapText {
+                            text: GameSettingsApi.ge-status;
+                            ink: GameSettingsApi.ge-busy ? Theme.accent : Theme.fg;
+                            font-size: Theme.base * 1.1;
+                        }
+                        if GameSettingsApi.ge-available: GameSettingsButton {
+                            selected: root.active && root.selection == root.download-index;
+                            controller-pressed: root.controller-pressed && self.selected;
+                            reveal(y, h) => { root.reveal(y, h); }
+                            text: "Download / update " + GameSettingsApi.managed-runner;
+                            font-size: Theme.base * 1.1;
+                            enabled: !GameSettingsApi.ge-busy;
+                            clicked => { GameSettingsApi.download-ge(); }
+                        }
+                        if GameSettingsApi.ge-available && GameSettingsApi.ge-progress-visible: VerticalLayout {
+                            spacing: 4px;
+                            if GameSettingsApi.ge-show-bar: ProgressTrack {
+                                value: GameSettingsApi.ge-progress;
+                                pulse: GameSettingsApi.ge-busy && GameSettingsApi.ge-pulse;
+                            }
+                            Text {
+                                text: GameSettingsApi.ge-progress-text;
+                                horizontal-alignment: center;
+                                font-size: Theme.base * 0.9;
+                                color: GameSettingsApi.ge-progress-failed ? Theme.danger-text : Theme.fg-dim;
+                            }
+                        }
+                    }
+                    GameSettingsButton {
+                        selected: root.active && root.selection == root.file-index;
+                        controller-pressed: root.controller-pressed && self.selected;
+                        reveal(y, h) => { root.reveal(y, h); }
+                        text: GameSettingsApi.exe-set ? "Change .exe…" : "Set .exe…";
+                        font-size: Theme.base * 1.1;
+                        clicked => { GameSettingsApi.change-exe(); }
+                    }
+                    if GameSettingsApi.exe-exists: GameSettingsButton {
+                        selected: root.active && root.selection == root.remove-index;
+                        controller-pressed: root.controller-pressed && self.selected;
+                        reveal(y, h) => { root.reveal(y, h); }
+                        text: "Remove .exe";
+                        font-size: Theme.base * 1.1;
+                        bg: Theme.alpha(Theme.danger, 0.12);
+                        bg-hover: Theme.danger;
+                        fg: Theme.danger-text;
+                        fg-hover: white;
+                        clicked => { GameSettingsApi.remove-exe(); }
+                    }
+                    SettingsLabel { text: "Launch options:"; }
+                    options := Field {
+                        property <bool> selected: root.active && root.selection == root.options-index;
+                        changed selected => {
+                            if self.selected {
+                                root.reveal(self.absolute-position.y, self.height);
+                                self.focus-input();
+                            }
+                        }
+                        text: GameSettingsApi.launch-options;
+                        placeholder: GameSettingsApi.windows ? "e.g. -windowed" : "e.g. mangohud %command%";
+                        font-size: Theme.base * 1.1;
+                        edited(t) => { GameSettingsApi.launch-options = t; }
+                        accepted(t) => { GameSettingsApi.options-committed(t); }
+                    }
+                }
             }
-            Btn {
-                text: GamesApi.exe-set ? "Change .exe…" : "Set .exe…";
-                font-size: Theme.base * 1.1;
-                clicked => { GamesApi.change-exe(); }
-            }
-            if GamesApi.exe-exists: Btn {
-                text: "Remove .exe";
-                font-size: Theme.base * 1.1;
-                bg: Theme.alpha(Theme.danger, 0.12);
-                bg-hover: Theme.danger;
-                fg: Theme.danger-text;
-                fg-hover: white;
-                clicked => { GamesApi.remove-exe(); }
-            }
-            SettingsLabel { text: "Launch options:"; }
-            options := Field {
-                text: GamesApi.launch-options;
-                placeholder: GamesApi.windows ? "e.g. -windowed" : "e.g. mangohud %command%";
-                font-size: Theme.base * 1.1;
-                edited(t) => { GamesApi.launch-options = t; }
-                accepted(t) => { GamesApi.options-committed(t); }
-            }
+        }
+        TouchArea {
+            enabled: !root.active || GameSettingsApi.picker-open;
+            scroll-event(event) => { accept }
         }
     }
 }
@@ -592,6 +760,7 @@ component LibraryViewButton inherits Rectangle {
         root.keyboard-index = from-keyboard ? root.current-index : -1;
         root.open = true;
         popup.show();
+        WindowInfo.menu-open = true;
         opener.start();
     }
 
@@ -611,6 +780,7 @@ component LibraryViewButton inherits Rectangle {
         root.open = false;
         root.reveal = false;
         popup.close();
+        WindowInfo.menu-open = false;
         keys.clear-focus();
     }
 
@@ -638,6 +808,7 @@ component LibraryViewButton inherits Rectangle {
         triggered => {
             self.stop();
             popup.close();
+            WindowInfo.menu-open = false;
             if root.enabled && root.restore-keyboard-focus {
                 keys.focus();
             } else {
@@ -803,10 +974,12 @@ component LibraryLaunchButton inherits Rectangle {
     in property <string> text;
     in property <image> icon: Icons.play;
     in property <bool> enabled;
+    in property <bool> controller-focused;
+    in property <bool> controller-pressed;
     callback clicked();
 
-    private property <bool> hot: enabled && (pointer.has-hover || keys.has-focus);
-    private property <bool> down: enabled && pointer.pressed;
+    private property <bool> hot: enabled && (pointer.has-hover || keys.has-focus || controller-focused);
+    private property <bool> down: enabled && (pointer.pressed || controller-pressed);
     private property <{ x: length, y: length }> strike;
     private property <float> ripple: 1;
     animate ripple { duration: ripple-kick.running ? 0ms : 420ms; easing: Ease.standard; }
@@ -820,6 +993,10 @@ component LibraryLaunchButton inherits Rectangle {
     accessible-enabled: enabled;
     accessible-label: text;
     accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    changed controller-pressed => {
+        if root.controller-pressed && root.enabled { root.pulse(root.width / 2, root.height / 2); }
+    }
 
     function pulse(x: length, y: length) {
         root.strike = { x: x, y: y };
@@ -1032,11 +1209,13 @@ component LibraryDetails inherits Rectangle {
     in property <string> number;
     in property <string> name;
     in property <int> selection;
+    in property <bool> controller-pressed;
+    in property <bool> settings-pressed;
     in property <bool> enabled;
     in property <bool> running;
     in property <bool> settings-open;
     callback play-or-setup();
-    callback settings(length, length, length);
+    callback settings();
 
     private property <length> inset: clamp(self.width * 0.028, 12px, 26px);
     private property <bool> side-by-side: content.width >= 410px;
@@ -1179,15 +1358,18 @@ component LibraryDetails inherits Rectangle {
                     spacing: 10px;
                     alignment: start;
                     LibraryLaunchButton {
+                        controller-focused: GamesApi.controller-active && root.enabled && !root.settings-pressed;
+                        controller-pressed: root.controller-pressed;
                         text: root.game.has-exe ? "Play" : "Set game file";
                         icon: root.game.has-exe ? Icons.play : Icons.folder;
                         enabled: root.enabled && !root.running;
                         clicked => { root.play-or-setup(); }
                     }
                     LibrarySettingsButton {
+                        controller-pressed: root.settings-pressed;
                         enabled: root.enabled;
                         open: root.settings-open;
-                        clicked => { root.settings(self.absolute-position.x, self.absolute-position.y, self.width); }
+                        clicked => { root.settings(); }
                     }
                 }
             }
@@ -1196,15 +1378,26 @@ component LibraryDetails inherits Rectangle {
 }
 
 component GameLibrarySplitView inherits Rectangle {
+    in property <bool> controller-pressed;
+    in property <bool> settings-pressed;
     in property <bool> enabled;
-    callback settings(int, length, length, length);
+    callback settings(int);
 
-    private property <int> selection: 0;
-    private property <duration> selection-duration: 230ms;
+    in-out property <int> selection: 0;
+    in-out property <duration> selection-duration: 230ms;
     private property <bool> keyboard-selection: false;
     private property <length> row-height: 49px;
     private property <length> list-inset: 8px;
     private property <bool> has-games: GamesApi.cards.length > 0;
+
+    changed selection => {
+        let row-top = root.list-inset + root.selection * root.row-height;
+        if row-top < list.offset {
+            list.scroll-to(row-top - root.list-inset);
+        } else if row-top + root.row-height > list.offset + list.height {
+            list.scroll-to(row-top + root.row-height + root.list-inset - list.height);
+        }
+    }
 
     function pick(index: int, from-keyboard: bool) {
         if root.enabled && root.has-games {
@@ -1214,12 +1407,6 @@ component GameLibrarySplitView inherits Rectangle {
                 let distance = abs(next - root.selection);
                 root.selection-duration = 80ms + 150ms / (1 + 0.30 * (distance - 1));
                 root.selection = next;
-            }
-            let row-top = root.list-inset + root.selection * root.row-height;
-            if row-top < list.offset {
-                list.scroll-to(row-top - root.list-inset);
-            } else if row-top + root.row-height > list.offset + list.height {
-                list.scroll-to(row-top + root.row-height + root.list-inset - list.height);
             }
         }
     }
@@ -1276,7 +1463,7 @@ component GameLibrarySplitView inherits Rectangle {
                 height: root.row-height - 3px;
                 border-radius: 14px;
                 border-width: 1px;
-                border-color: Theme.alpha(Theme.accent, keys.has-focus && root.keyboard-selection ? 0.55 : 0.16);
+                border-color: Theme.alpha(Theme.accent, (keys.has-focus && root.keyboard-selection) ? 0.55 : 0.16);
                 background: Theme.mix(Theme.surface, Theme.accent, Theme.dark ? 0.18 : 0.12);
                 visible: root.has-games;
                 animate y { duration: root.selection-duration; easing: Ease.emphasized; }
@@ -1300,6 +1487,8 @@ component GameLibrarySplitView inherits Rectangle {
     }
 
     if has-games: LibraryDetails {
+        controller-pressed: root.controller-pressed;
+        settings-pressed: root.settings-pressed;
         x: list-surface.width + 18px;
         width: parent.width - self.x;
         height: parent.height;
@@ -1311,7 +1500,7 @@ component GameLibrarySplitView inherits Rectangle {
         running: GamesApi.running-visible && GamesApi.running-key == self.game.key;
         settings-open: GamesApi.settings-open && GamesApi.settings-index == root.selection;
         play-or-setup => { GamesApi.card-clicked(root.selection); }
-        settings(x, y, width) => { root.settings(root.selection, x, y, width); }
+        settings => { root.settings(root.selection); }
     }
 }
 
@@ -1379,14 +1568,16 @@ component CarouselCover inherits Rectangle {
 }
 
 component GameLibraryCarousel inherits Rectangle {
+    in property <bool> controller-pressed;
+    in property <bool> settings-pressed;
     in property <bool> enabled;
     in property <length> content-offset;
     in property <length> top-inset;
     in property <length> bottom-inset;
-    callback settings(int, length, length, length);
+    callback settings(int);
 
     private property <int> count: GamesApi.cards.length;
-    private property <int> turn: 0;
+    in-out property <int> turn: 0;
     private property <int> selected: mod(turn, max(1, count));
     private property <GameCardData> game: count > 0 ? GamesApi.cards[selected] : {};
     private property <bool> running: GamesApi.running-visible && GamesApi.running-key == game.key;
@@ -1404,6 +1595,10 @@ component GameLibraryCarousel inherits Rectangle {
     private property <length> spacing: cover-size * 0.89 + 16px;
     private property <float> distance-to-center: abs(position - turn);
     animate position { duration: dragging ? 0ms : 330ms; easing: cubic-bezier(0.24, 0.72, 0.24, 1); }
+
+    changed turn => {
+        if !root.dragging { root.position = root.turn; }
+    }
 
     function select(next: int) {
         if root.count > 1 {
@@ -1558,15 +1753,18 @@ component GameLibraryCarousel inherits Rectangle {
             alignment: center;
             spacing: 10px;
             LibraryLaunchButton {
+                controller-focused: GamesApi.controller-active && root.enabled && !root.settings-pressed;
+                controller-pressed: root.controller-pressed;
                 text: root.running ? "Playing" : root.game.has-exe ? "Play" : "Set game file";
                 icon: root.game.has-exe ? Icons.play : Icons.folder;
                 enabled: info.available && !root.running;
                 clicked => { GamesApi.card-clicked(root.selected); }
             }
             LibrarySettingsButton {
+                controller-pressed: root.settings-pressed;
                 enabled: info.available;
                 open: GamesApi.settings-open && GamesApi.settings-index == root.selected;
-                clicked => { root.settings(root.selected, self.absolute-position.x, self.absolute-position.y, self.width); }
+                clicked => { root.settings(root.selected); }
             }
         }
     }
@@ -1580,6 +1778,8 @@ component LibraryViewTransition {
 }
 
 export component GamesPage inherits Rectangle {
+    in property <bool> controller-pressed;
+    in property <bool> settings-pressed;
     in property <bool> enabled: true;
     background: Theme.bg;
     animate background { duration: 300ms; }
@@ -1603,25 +1803,61 @@ export component GamesPage inherits Rectangle {
     split-transition := LibraryViewTransition { active: root.mode == LibraryMode.split; }
     carousel-transition := LibraryViewTransition { active: root.mode == LibraryMode.carousel; }
 
-    function open-game-settings(index: int, x: length, y: length, width: length) {
-        GamesApi.anchor-x = x - root.absolute-position.x;
-        GamesApi.anchor-y = y - root.absolute-position.y;
-        GamesApi.anchor-width = width;
-        GamesApi.open-settings(index);
+    private property <int> grid-selection: 0;
+    private property <int> split-selection: 0;
+    private property <duration> split-duration: 230ms;
+    private property <int> carousel-turn: 0;
+    private property <int> current-game: root.mode == LibraryMode.grid ? grid-selection
+        : root.mode == LibraryMode.split ? split-selection : mod(carousel-turn, max(1, GamesApi.cards.length));
+
+    public function controller-move(dx: int, dy: int) {
+        if !root.enabled || GamesApi.cards.length == 0 { return; }
+        if root.mode == LibraryMode.split {
+            root.split-duration = 230ms;
+            root.split-selection = clamp(root.split-selection + dy, 0, GamesApi.cards.length - 1);
+        } else if root.mode == LibraryMode.carousel {
+            root.carousel-turn += dx;
+        } else {
+            let row = floor(root.grid-selection / root.cols);
+            let column = mod(root.grid-selection, root.cols);
+            let next-row = clamp(row + dy, 0, max(0, root.rows - 1));
+            let next-column = clamp(column + dx, 0, root.cols - 1);
+            root.grid-selection = min(next-row * root.cols + next-column, GamesApi.cards.length - 1);
+            let y = 14px + floor(root.grid-selection / root.cols) * (root.row-h + root.gap);
+            if y < scroller.offset { scroller.scroll-to(y - 14px); }
+            if y + root.row-h > scroller.offset + scroller.height - root.running-bar-footprint {
+                scroller.scroll-to(y + root.row-h - scroller.height + root.running-bar-footprint + 8px);
+            }
+        }
+    }
+
+    public function controller-accept() {
+        if root.enabled && root.current-game >= 0 && root.current-game < GamesApi.cards.length {
+            GamesApi.card-clicked(root.current-game);
+        }
+    }
+
+    public function controller-settings() {
+        if root.enabled && root.current-game >= 0 && root.current-game < GamesApi.cards.length {
+            GamesApi.open-settings(root.current-game);
+        }
     }
 
     if carousel-opened || carousel-transition.progress > 0: GameLibraryCarousel {
+        controller-pressed: root.controller-pressed && carousel-transition.active;
+        settings-pressed: root.settings-pressed && carousel-transition.active;
         x: 0px;
         y: 0px;
         width: parent.width;
         height: parent.height;
         top-inset: root.content-top;
+        turn <=> root.carousel-turn;
         bottom-inset: root.running-bar-footprint + 10px;
         content-offset: carousel-transition.offset;
         opacity: carousel-transition.progress;
         visible: self.opacity > 0;
         enabled: root.enabled && carousel-transition.active && self.visible;
-        settings(index, x, y, width) => { root.open-game-settings(index, x, y, width); }
+        settings(index) => { GamesApi.open-settings(index); }
     }
 
     header := Text {
@@ -1663,24 +1899,23 @@ export component GamesPage inherits Rectangle {
             x: root.side-pad + mod(i, root.cols) * (root.cell-w + root.gap) + (root.cell-w - 210px) / 2;
             y: 14px + floor(i / root.cols) * (root.row-h + root.gap);
             running: GamesApi.running-key == card.key && GamesApi.running-visible;
+            controller-selected: GamesApi.controller-active && root.grid-selection == i;
+            controller-pressed: root.controller-pressed && grid-transition.active && root.grid-selection == i;
+            settings-pressed: root.settings-pressed && grid-transition.active && root.grid-selection == i;
             settings-active: GamesApi.settings-open && GamesApi.settings-index == i;
             enabled: root.enabled && grid-transition.active;
             blocked: !self.enabled || GamesApi.settings-open;
-            clicked => { GamesApi.card-clicked(i); }
+            clicked => { root.grid-selection = i; GamesApi.card-clicked(i); }
             cog-clicked => {
-                if GamesApi.settings-open && GamesApi.settings-index == i {
-                    GamesApi.close-settings();
-                } else {
-                    GamesApi.anchor-x = self.x + scroller.x;
-                    GamesApi.anchor-y = self.y + scroller.y - scroller.offset;
-                    GamesApi.anchor-width = self.width;
-                    GamesApi.open-settings(i);
-                }
+                root.grid-selection = i;
+                GamesApi.open-settings(i);
             }
         }
     }
 
     if split-opened || split-transition.progress > 0: GameLibrarySplitView {
+        controller-pressed: root.controller-pressed && split-transition.active;
+        settings-pressed: root.settings-pressed && split-transition.active;
         x: root.side-pad;
         y: root.content-top + 14px + split-transition.offset;
         width: parent.width - 2 * self.x;
@@ -1688,7 +1923,9 @@ export component GamesPage inherits Rectangle {
         opacity: split-transition.progress;
         visible: self.opacity > 0;
         enabled: root.enabled && split-transition.active && self.visible;
-        settings(index, x, y, width) => { root.open-game-settings(index, x, y, width); }
+        selection <=> root.split-selection;
+        selection-duration <=> root.split-duration;
+        settings(index) => { GamesApi.open-settings(index); }
     }
 
     running-bar := RunningBar {
