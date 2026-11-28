@@ -1,5 +1,6 @@
 import "fonts/Rubik.ttf";
 import { Theme, Ease, Icons } from "theme.slint";
+import { ControllerApi, ControllerDevice, PadButton, PadHint } from "controller.slint";
 import { Ico, Scrim, MenuItem, WindowInfo, PressFeedback } from "widgets.slint";
 import { GamesPage, GamesApi, GameCardData, GameSettingsApi, GameSettingsDialog, LibraryMode } from "games.slint";
 import { MusicPage, MusicApi, TrackRow } from "music.slint";
@@ -10,7 +11,7 @@ import { MessageDialog, DownloadDialog, DialogApi, DownloadApi, DialogButton } f
 import { ReaderWindow } from "reader.slint";
 import { UpdateDialog, UpdateApi, ChangelogDialog, ChangelogApi } from "update.slint";
 
-export { Theme, GamesApi, GameCardData, GameSettingsApi, LibraryMode, MusicApi, TrackRow, MenuItem, PrintApi, PrintWorkData, SettingsApi, DialogApi, DownloadApi, DialogButton, ReaderWindow, UpdateApi, ChangelogApi, WindowInfo }
+export { Theme, ControllerApi, ControllerDevice, GamesApi, GameCardData, GameSettingsApi, LibraryMode, MusicApi, TrackRow, MenuItem, PrintApi, PrintWorkData, SettingsApi, DialogApi, DownloadApi, DialogButton, ReaderWindow, UpdateApi, ChangelogApi, WindowInfo }
 
 export global AppApi {
     in-out property <int> tab: 0;
@@ -69,7 +70,7 @@ component TabSwitcher inherits Rectangle {
         accessible-item-selected: self.selected;
         accessible-action-default => { root.select-tab(i); }
 
-        Rectangle {
+        tab-surface := Rectangle {
             x: 7px;
             y: 4px;
             width: parent.width - 2 * self.x;
@@ -82,9 +83,11 @@ component TabSwitcher inherits Rectangle {
             animate border-color { duration: 150ms; easing: Ease.standard; }
         }
 
-        Text {
-            width: parent.width;
-            height: parent.height - 4px;
+        tab-label := Text {
+            x: tab-surface.x;
+            y: tab-surface.y - 1px;
+            width: tab-surface.width;
+            height: tab-surface.height;
             text: label;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -314,10 +317,28 @@ export component AppWindow inherits Window {
                 background: Theme.alpha(Theme.fg, 0.08);
                 animate background { duration: 180ms; easing: Ease.standard; }
             }
-            TabSwitcher {
+            tabs := TabSwitcher {
                 x: round((parent.width - self.width) / 2px) * 1px;
                 y: 10px;
                 enabled: !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
+            }
+            previous-tab-hint := PadHint {
+                button: PadButton.left-shoulder;
+                offered: tabs.enabled;
+                x: tabs.x - self.width - 9px;
+                y: tabs.y + (tabs.height - self.height) / 2 - 2px;
+            }
+            next-tab-hint := PadHint {
+                button: PadButton.right-shoulder;
+                offered: tabs.enabled;
+                x: tabs.x + tabs.width + 9px;
+                y: tabs.y + (tabs.height - self.height) / 2 - 2px;
+            }
+            PadHint {
+                button: PadButton.menu;
+                offered: !root.any-overlay && !UpdateApi.open && !ChangelogApi.open;
+                x: app-gear.x - self.width - 6px;
+                y: app-gear.y + (app-gear.height - self.height) / 2;
             }
             app-gear := GearButton {
                 controller-pressed: action-press.pressed && root.pending-press == ControllerPress.app-settings;
@@ -388,15 +409,15 @@ export component AppWindow inherits Window {
         }
 
         download-dialog := DownloadDialog {
-            controller-pressed: root.dialog-pressed && !DialogApi.open;
-            controller-active: root.controller-active && !DialogApi.open && !UpdateApi.open && !ChangelogApi.open;
+            controller-pressed: root.dialog-pressed && root.active-dialog == 3;
+            controller-active: root.controller-active && root.active-dialog == 3;
             x: round((root.width - self.width) / 2px) * 1px;
             y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
         }
 
         message-dialog := MessageDialog {
-            controller-pressed: root.dialog-pressed;
-            controller-active: root.controller-active && !UpdateApi.open && !ChangelogApi.open;
+            controller-pressed: root.dialog-pressed && root.active-dialog == 2;
+            controller-active: root.controller-active && root.active-dialog == 2;
             x: round((root.width - self.width) / 2px) * 1px;
             y: round((root.height + root.title-bar-height - self.height) / 2px) * 1px;
         }

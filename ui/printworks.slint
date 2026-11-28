@@ -1,4 +1,5 @@
 import { Theme, Ease, Icons } from "theme.slint";
+import { PadButton, PadHint } from "controller.slint";
 import { Ico, ScrollBox, WrapText } from "widgets.slint";
 
 component Replay {
@@ -183,6 +184,7 @@ component PrintCard inherits Rectangle {
     in property <bool> controller-selected;
     in property <bool> controller-pressed;
     in property <bool> controller-remove;
+    in property <bool> pad-target;
     callback read();
     callback delete();
     property <bool> del-hot: false;
@@ -294,7 +296,21 @@ component PrintCard inherits Rectangle {
                     controller-pressed: root.controller-pressed && !root.controller-remove;
                     clicked => { root.read(); }
                 }
-                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if root.pad-target: PadHint {
+                        button: PadButton.south;
+                        offered: !root.controller-remove;
+                        x: 0px;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    if root.pad-target && data.downloaded: PadHint {
+                        button: PadButton.south;
+                        offered: root.controller-remove;
+                        x: parent.width - self.width;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
                 if data.downloaded: DeleteButton {
                     controller-selected: root.controller-selected && root.controller-remove;
                     controller-pressed: root.controller-pressed && root.controller-remove;
@@ -341,6 +357,7 @@ export component PrintWorksPage inherits Rectangle {
     background: Theme.bg;
     animate background { duration: 300ms; }
     property <length> gap: 14px;
+    private property <length> top-inset: 26px;
     header := Text {
         y: 14px;
         width: root.width;
@@ -351,29 +368,27 @@ export component PrintWorksPage inherits Rectangle {
         color: Theme.fg;
     }
     scroller := ScrollBox {
-        y: header.y + header.preferred-height + 10px;
+        y: header.y + header.preferred-height + 4px;
         height: root.height - self.y;
         content-height: col.preferred-height;
         col := VerticalLayout {
             width: root.width;
             padding-left: 18px;
             padding-right: 18px;
-            padding-top: 7px;
+            padding-top: root.top-inset;
             padding-bottom: 20px;
             spacing: root.gap;
             alignment: start;
             for item[i] in PrintApi.items: PrintCard {
                 data: item;
                 index: i;
+                pad-target: root.selected-index == i;
                 controller-selected: root.controller-active && root.selected-index == i;
                 controller-pressed: root.controller-pressed && root.selected-index == i;
                 controller-remove: root.remove-focused && root.can-remove;
                 changed controller-selected => {
                     if self.controller-selected {
-                        if self.y < scroller.offset { scroller.scroll-to(self.y); }
-                        if self.y + self.height > scroller.offset + scroller.height {
-                            scroller.scroll-to(self.y + self.height - scroller.height);
-                        }
+                        scroller.reveal-range(self.y - root.top-inset, self.y + self.height);
                     }
                 }
                 read => { root.selection = i; root.remove-focused = false; PrintApi.read(i); }

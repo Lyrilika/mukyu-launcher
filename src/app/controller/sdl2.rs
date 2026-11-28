@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use libloading::Library;
 
-use super::{Action, Navigation, Sample, IDLE_POLL};
+use super::{Action, Device, Navigation, Sample, IDLE_POLL, STICK_ENTER};
 
 const INIT_GAMECONTROLLER: u32 = 0x0000_2000;
 const A: c_int = 0;
@@ -43,6 +43,9 @@ struct Api {
     is_controller: unsafe extern "C" fn(c_int) -> c_int,
     open: unsafe extern "C" fn(c_int) -> *mut Controller,
     close: unsafe extern "C" fn(*mut Controller),
+    name: unsafe extern "C" fn(*mut Controller) -> *const c_char,
+    kind: Option<unsafe extern "C" fn(*mut Controller) -> c_int>,
+    vendor: Option<unsafe extern "C" fn(*mut Controller) -> u16>,
     attached: unsafe extern "C" fn(*mut Controller) -> c_int,
     button: unsafe extern "C" fn(*mut Controller, c_int) -> u8,
     axis: unsafe extern "C" fn(*mut Controller, c_int) -> i16,
@@ -71,6 +74,9 @@ impl Api {
                 is_controller: symbol(&library, c"SDL_IsGameController")?,
                 open: symbol(&library, c"SDL_GameControllerOpen")?,
                 close: symbol(&library, c"SDL_GameControllerClose")?,
+                name: symbol(&library, c"SDL_GameControllerName")?,
+                kind: symbol(&library, c"SDL_GameControllerGetType").ok(),
+                vendor: symbol(&library, c"SDL_GameControllerGetVendor").ok(),
                 attached: symbol(&library, c"SDL_GameControllerGetAttached")?,
                 button: symbol(&library, c"SDL_GameControllerGetButton")?,
                 axis: symbol(&library, c"SDL_GameControllerGetAxis")?,
@@ -99,7 +105,7 @@ fn load_library() -> Result<Library, libloading::Error> {
 }
 
 struct Pad {
-    id: i32,
+    device: Device,
     handle: NonNull<Controller>,
     navigation: Navigation,
 }
@@ -115,6 +121,10 @@ impl Gamepads {
         let api = Api::load(load_library()?)?;
         unsafe {
             (api.set_main_ready)();
+            (api.set_hint)(
+                c"SDL_GAMECONTROLLER_USE_BUTTON_LABELS".as_ptr(),
+                c"0".as_ptr(),
+            );
             (api.set_hint)(
                 c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS".as_ptr(),
                 c"1".as_ptr(),
@@ -132,8 +142,15 @@ impl Gamepads {
         })
     }
 
-    pub(super) fn has_pads(&self) -> bool {
-        !self.pads.is_empty()
+    pub(super) fn devices(&self) -> impl Iterator<Item = &Device> {
+        self.pads.iter().map(|pad| &pad.device)
+    }
+
+    pub(super) fn fresh_device(&self) -> Option<&Device> {
+        self.pads
+            .iter()
+            .find(|pad| pad.navigation.fresh)
+            .map(|pad| &pad.device)
     }
 
     pub(super) fn poll(&mut self, focused: bool) -> Option<Action> {
@@ -159,6 +176,14 @@ impl Gamepads {
                     i32::from(button(DPAD_DOWN)) - i32::from(button(DPAD_UP)),
                 ),
                 sticks: [(axis(LEFT_X), axis(LEFT_Y)), (axis(RIGHT_X), axis(RIGHT_Y))],
+                extra: [4, 5, 7, 8, 15, 16, 17, 18, 19, 20]
+                    .into_iter()
+                    .enumerate()
+                    .fold(0, |bits, (index, key)| {
+                        bits | (u32::from(button(key)) << index)
+                    })
+                    | (u32::from(axis(4) > STICK_ENTER) << 16)
+                    | (u32::from(axis(5) > STICK_ENTER) << 17),
             };
             action = action.or(pad.navigation.update(sample, focused, now));
         }
@@ -180,13 +205,26 @@ impl Gamepads {
                 let id = (api.instance_id)(index);
                 if id < 0
                     || (api.is_controller)(index) == 0
-                    || self.pads.iter().any(|pad| pad.id == id)
+                    || self.pads.iter().any(|pad| pad.device.id == i64::from(id))
                 {
                     continue;
                 }
                 if let Some(handle) = NonNull::new((api.open)(index)) {
+                    let ptr = handle.as_ptr();
+                    let layout = match api.kind.map(|kind| kind(ptr)) {
+                        Some(1 | 2) => 1,
+                        Some(3 | 4 | 7) => 2,
+                        Some(5 | 11..=13) => 3,
+                        _ => 0,
+                    };
+                    let device = Device::new(
+                        i64::from(id),
+                        (api.name)(ptr),
+                        layout,
+                        api.vendor.map_or(0, |vendor| vendor(ptr)),
+                    );
                     self.pads.push(Pad {
-                        id,
+                        device,
                         handle,
                         navigation: Navigation::default(),
                     });

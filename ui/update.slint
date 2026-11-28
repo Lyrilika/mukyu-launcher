@@ -1,6 +1,7 @@
 import { Theme, Ease, Icons } from "theme.slint";
 import { Ico, ProgressTrack, WrapText, ScrollBox, CheckBox, Spinner } from "widgets.slint";
 import { DialogButtonView } from "dialogs.slint";
+import { PadFocusHint } from "controller.slint";
 
 export global UpdateApi {
     in-out property <bool> open: false;
@@ -168,6 +169,11 @@ component Link inherits Rectangle {
         border-radius: 1px;
         background: Theme.accent;
         animate width { duration: 280ms; easing: Ease.emphasized; }
+    }
+    PadFocusHint {
+        offered: root.controller-focused;
+        size: 18px;
+        x: parent.width - 4px;
     }
     ta := TouchArea {
         mouse-cursor: pointer;

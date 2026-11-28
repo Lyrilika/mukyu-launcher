@@ -1,4 +1,5 @@
 import { Theme, Ease, Icons } from "theme.slint";
+import { ControllerApi, PadButton, PadHint } from "controller.slint";
 import { Ico, Btn, Field, ScrollBox, Switch, PressFeedback } from "widgets.slint";
 
 export global SettingsApi {
@@ -531,12 +532,172 @@ component ColorPicker inherits Rectangle {
     }
 }
 
+component ControllerChoices inherits Rectangle {
+    in property <[string]> choices;
+    in property <int> selected;
+    in property <int> focused: -1;
+    in property <bool> pressed;
+    callback chosen(int);
+    height: 40px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.alpha(Theme.fg, 0.09);
+    background: Theme.alpha(Theme.fg, 0.045);
+
+    private property <length> cell: (self.width - 8px) / max(1, choices.length);
+    Rectangle {
+        x: 4px + root.selected * root.cell;
+        y: 4px;
+        width: root.cell;
+        height: 32px;
+        border-radius: 7px;
+        background: Theme.mix(Theme.surface-high, Theme.accent, 0.32);
+        animate x { duration: 230ms; easing: Ease.emphasized; }
+        animate background { duration: 180ms; easing: Ease.standard; }
+    }
+    for choice[i] in choices: Rectangle {
+        x: 4px + i * root.cell;
+        y: 4px;
+        width: root.cell;
+        height: 32px;
+        border-radius: 7px;
+        property <bool> down: choice-touch.pressed || (root.focused == i && root.pressed);
+        background: Theme.alpha(Theme.fg, self.down ? 0.13 : choice-touch.has-hover ? 0.07 : 0);
+        border-width: root.focused == i ? 1.5px : 0px;
+        border-color: Theme.fg;
+        transform-scale: self.down ? 0.95 : 1;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate transform-scale, background { duration: 160ms; easing: Ease.standard; }
+        accessible-role: button;
+        accessible-label: choice;
+        accessible-action-default => { root.chosen(i); }
+        forward-focus: keys;
+        Text {
+            text: choice;
+            color: root.selected == i || root.focused == i || choice-touch.has-hover || keys.has-focus ? Theme.fg : Theme.fg-dim;
+            font-size: Theme.px(12px);
+            font-weight: root.selected == i ? 700 : 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            animate color { duration: 150ms; }
+        }
+        keys := FocusScope {
+            width: 0px;
+            height: 0px;
+            key-pressed(e) => {
+                if e.text == Key.Return || e.text == Key.Space {
+                    if !e.repeat { root.chosen(i); }
+                    return accept;
+                }
+                reject
+            }
+        }
+        choice-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.chosen(i); }
+        }
+    }
+}
+
+component ControllerSection inherits Rectangle {
+    in property <int> focused-row: -1;
+    in property <int> focused-choice;
+    in property <bool> pressed;
+
+    VerticalLayout {
+        padding: 22px;
+        padding-top: 16px;
+        spacing: 15px;
+        alignment: start;
+        Text {
+            text: "Controller";
+            font-size: Theme.px(21px);
+            font-weight: 800;
+            color: Theme.fg;
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Interface"; color: Theme.fg; font-size: Theme.px(13px); font-weight: 700; }
+            ControllerChoices {
+                choices: ["Default UI", "Controller UI", "Auto"];
+                selected: ControllerApi.mode;
+                focused: root.focused-row == 0 ? root.focused-choice : -1;
+                pressed: root.pressed;
+                chosen(index) => { ControllerApi.set-mode(index); }
+            }
+            Text {
+                text: ControllerApi.mode == 0 ? "Hide controller button hints."
+                    : ControllerApi.mode == 1 ? "Always show controller button hints."
+                    : "Show button hints for the most recent input device.";
+                color: Theme.fg-dim;
+                font-size: Theme.px(11px);
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Button layout"; color: Theme.fg; font-size: Theme.px(13px); font-weight: 700; }
+            ControllerChoices {
+                choices: ["Auto", "Xbox", "PS4 / PS5", "Nintendo"];
+                selected: ControllerApi.layout;
+                focused: root.focused-row == 1 ? root.focused-choice : -1;
+                pressed: root.pressed;
+                chosen(index) => { ControllerApi.set-layout(index); }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 5px;
+                for glyph in [PadButton.south, PadButton.east, PadButton.west, PadButton.north]: PadHint {
+                    button: glyph;
+                    show: true;
+                }
+            }
+        }
+        Section {
+            title: "Connected controllers";
+            if ControllerApi.devices.length == 0: Row {
+                title: "No controllers connected";
+            }
+            if ControllerApi.devices.length > 0: ScrollBox {
+                height: min(120px, ControllerApi.devices.length * 40px);
+                content-height: ControllerApi.devices.length * 40px;
+                for device[i] in ControllerApi.devices: Rectangle {
+                    y: i * 40px;
+                    width: parent.width;
+                    height: 40px;
+                    Text {
+                        x: 14px;
+                        width: family.x - self.x - 12px;
+                        height: parent.height;
+                        text: device.name;
+                        vertical-alignment: center;
+                        color: Theme.fg;
+                        font-size: Theme.px(12px);
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    family := Text {
+                        x: parent.width - self.preferred-width - 14px;
+                        width: self.preferred-width;
+                        height: parent.height;
+                        text: device.layout == 0 ? "Gamepad" : ControllerApi.layout-name(device.layout);
+                        vertical-alignment: center;
+                        color: Theme.fg-dim;
+                        font-size: Theme.px(11px);
+                    }
+                    if i > 0: Sep { y: 0px; }
+                }
+            }
+        }
+    }
+}
+
 export component SettingsDialog inherits Rectangle {
     in property <bool> shown;
     in property <bool> controller-active;
     in property <bool> controller-pressed;
     private property <int> section: 0;
-    private property <[int]> section-pages: [2, 0, 1];
+    private property <int> page: SettingsApi.page;
+    private property <[int]> section-pages: [2, 0, 3, 1];
     private property <bool> content-focused: false;
     private property <int> content-row: 0;
     private property <int> content-column: 0;
@@ -549,6 +710,7 @@ export component SettingsDialog inherits Rectangle {
     changed shown => {
         root.reset-focus();
     }
+    changed page => { if !root.controller-active { root.reset-focus(); } }
     changed controller-active => {
         if !root.controller-active { root.reset-focus(); }
     }
@@ -557,7 +719,7 @@ export component SettingsDialog inherits Rectangle {
     }
 
     function reset-focus() {
-        root.section = SettingsApi.page == 0 ? 1 : SettingsApi.page == 1 ? 2 : 0;
+        root.section = SettingsApi.page == 0 ? 1 : SettingsApi.page == 3 ? 2 : SettingsApi.page == 1 ? 3 : 0;
         root.content-focused = false;
         root.content-row = 0;
         root.content-column = 0;
@@ -567,7 +729,12 @@ export component SettingsDialog inherits Rectangle {
         SettingsApi.page = root.section-pages[root.section];
         root.content-focused = true;
         root.content-row = 0;
-        root.content-column = SettingsApi.page == 0 && !SettingsApi.dark ? 1 : 0;
+        root.content-column = root.initial-choice(0);
+    }
+
+    pure function initial-choice(row: int) -> int {
+        return SettingsApi.page == 3 ? (row == 0 ? ControllerApi.mode : ControllerApi.layout)
+            : SettingsApi.page == 0 && row == 0 && !SettingsApi.dark ? 1 : 0;
     }
 
     pure function focused-row(page: int, row-index: int) -> bool {
@@ -582,14 +749,14 @@ export component SettingsDialog inherits Rectangle {
             if dy != 0 { root.section = clamp(root.section + dy, 0, root.section-pages.length - 1); }
             else if dx > 0 { root.enter-section(); }
         } else if dy != 0 {
-            let max-row = SettingsApi.page == 2 ? 4 : SettingsApi.page == 0 ? 2 : 0;
+            let max-row = SettingsApi.page == 2 ? 4 : SettingsApi.page == 0 ? 2 : SettingsApi.page == 3 ? 1 : 0;
             let next-row = clamp(root.content-row + dy, 0, max-row);
             if next-row != root.content-row {
                 root.content-row = next-row;
-                root.content-column = SettingsApi.page == 0 && next-row == 0 && !SettingsApi.dark ? 1 : 0;
+                root.content-column = root.initial-choice(next-row);
             }
         } else if dx != 0 {
-            let max-cell = SettingsApi.page == 0
+            let max-cell = SettingsApi.page == 3 ? root.content-row + 2 : SettingsApi.page == 0
                 ? (root.content-row == 0 ? 1 : root.content-row == 1 ? max(0, SettingsApi.presets.length - 1) : 0) : 0;
             if dx < 0 && root.content-column == 0 { root.content-focused = false; }
             else { root.content-column = clamp(root.content-column + dx, 0, max-cell); }
@@ -616,6 +783,9 @@ export component SettingsDialog inherits Rectangle {
                 root.picker-digit = 0;
                 SettingsApi.picker-open = true;
             }
+        } else if SettingsApi.page == 3 {
+            if root.content-row == 0 { ControllerApi.set-mode(root.content-column); }
+            else { ControllerApi.set-layout(root.content-column); }
         } else {
             SettingsApi.open-github();
         }
@@ -709,6 +879,14 @@ export component SettingsDialog inherits Rectangle {
             NavButton {
                 controller-focused: root.controller-active && !root.content-focused && root.section == 2;
                 controller-pressed: root.controller-pressed && self.controller-focused;
+                text: "Controller";
+                icon: Icons.controller;
+                active: SettingsApi.page == 3;
+                clicked => { SettingsApi.page = 3; }
+            }
+            NavButton {
+                controller-focused: root.controller-active && !root.content-focused && root.section == 3;
+                controller-pressed: root.controller-pressed && self.controller-focused;
                 text: "About";
                 icon: Icons.info;
                 active: SettingsApi.page == 1;
@@ -728,6 +906,11 @@ export component SettingsDialog inherits Rectangle {
             source: Icons.close;
             size: 16px;
             color: Theme.fg-dim;
+        }
+        PadHint {
+            button: PadButton.east;
+            x: -self.width - 4px;
+            y: (parent.height - self.height) / 2;
         }
         cta := TouchArea {
             mouse-cursor: pointer;
@@ -922,6 +1105,14 @@ export component SettingsDialog inherits Rectangle {
                     controller-pressed: root.controller-pressed;
                 }
             }
+        }
+        ControllerSection {
+            opacity: SettingsApi.page == 3 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 160ms; }
+            focused-row: root.focused-row(3, 0) ? 0 : root.focused-row(3, 1) ? 1 : -1;
+            focused-choice: root.content-column;
+            pressed: root.controller-pressed;
         }
         about-page := Rectangle {
             opacity: SettingsApi.page == 1 ? 1 : 0;

@@ -61,8 +61,8 @@ pub fn chapters(name: &str) -> Option<u32> {
         "Touhou Bougetsushou ~ Inaba of the Moon and Inaba of the Earth" => Some(30),
         "Touhou Ibarakasen ~ Wild and Horned Hermit" => Some(51),
         "Touhou Suzunaan ~ Forbidden Scrollery" => Some(54),
-        "Touhou Suichouka ~ Lotus Eaters (Ongoing)" => Some(81),
-        "Touhou Chireikiden ~ Foul Detective Satori (Ongoing)" => Some(54),
+        "Touhou Suichouka ~ Lotus Eaters (Ongoing)" => Some(82),
+        "Touhou Chireikiden ~ Foul Detective Satori (Ongoing)" => Some(55),
         _ => None,
     }
 }

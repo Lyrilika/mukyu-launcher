@@ -1,4 +1,5 @@
 import { Theme, Ease, Icons } from "theme.slint";
+import { PadButton, PadHint } from "controller.slint";
 import { Ico, Marquee, Dropdown, MenuItem, ScrollBox, WrapText } from "widgets.slint";
 
 export struct TrackRow {
@@ -432,11 +433,11 @@ component TrackRowItem inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 10px;
+        padding-left: 8px;
         padding-right: 6px;
-        spacing: 12px;
+        spacing: 7px;
         Rectangle {
-            width: 26px;
+            width: 24px;
             Text {
                 width: parent.width;
                 height: parent.height;
@@ -475,91 +476,118 @@ component TrackRowItem inherits Rectangle {
                 }
             }
         }
-        VerticalLayout {
-            alignment: center;
-            spacing: 1px;
-            Marquee {
-                text: item.title;
-                fg: item.active ? Theme.mu-primary : Theme.mu-text;
-                weight: 700;
-                font-size: Theme.base;
-                active: root.hot || item.active;
+        Rectangle {
+            horizontal-stretch: 1;
+            play-hint := PadHint {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                button: PadButton.south;
+                offered: root.controller-selected;
+                ink: Theme.mu-text;
+                surface: Theme.mu-surface-container;
             }
-            Text {
-                text: item.duration;
-                color: Theme.mu-text-dim;
-                font-size: Theme.px(11px);
+            VerticalLayout {
+                x: play-hint.width + min(5px, play-hint.width / 4);
+                width: parent.width - self.x;
+                alignment: center;
+                spacing: 1px;
+                song-title := Marquee {
+                    text: item.title;
+                    fg: item.active ? Theme.mu-primary : Theme.mu-text;
+                    weight: 700;
+                    font-size: Theme.base;
+                    active: root.hot || item.active;
+                }
+                Text {
+                    text: item.duration;
+                    color: Theme.mu-text-dim;
+                    font-size: Theme.px(11px);
+                }
             }
         }
-        star := Rectangle {
-            width: 36px;
+        Rectangle {
+            width: 36px + favorite-hint.width;
             height: 36px;
             y: (parent.height - self.height) / 2;
-            border-radius: 18px;
-            background: root.star-down ? Theme.alpha(Theme.mu-primary, 0.22)
-                : root.star-hot ? Theme.alpha(Theme.mu-primary, 0.12) : transparent;
-            animate background { duration: 150ms; }
-            burst := Replay { gen: root.pops; length: 620ms; curve: cubic-bezier(0.23, 1, 0.32, 1); }
-            Rectangle {
-                property <length> size: 12px + 24px * burst.t;
-                x: (parent.width - self.width) / 2;
+            favorite-hint := PadHint {
+                x: 0px;
                 y: (parent.height - self.height) / 2;
-                width: size;
-                height: size;
-                border-radius: self.width / 2;
-                border-width: 1px + 3px * (1 - burst.t);
-                border-color: Theme.mu-primary;
-                opacity: root.pops > 0 ? 0.8 * (1 - burst.t) : 0;
+                button: PadButton.west;
+                offered: root.controller-selected || root.pointer-hovered;
+                ink: Theme.mu-text;
+                surface: Theme.mu-surface-container;
             }
-            for k in 8: Rectangle {
-                property <angle> a: k * 45deg + 22.5deg;
-                property <length> reach: (Math.mod(k, 2) == 0 ? 17px : 13px) * burst.t + 5px;
-                property <length> dot: (Math.mod(k, 2) == 0 ? 4px : 3px) * (1 - 0.7 * burst.t);
-                x: parent.width / 2 + reach * Math.cos(a) - self.width / 2;
-                y: parent.height / 2 + reach * Math.sin(a) - self.height / 2;
-                width: dot;
-                height: dot;
-                border-radius: self.width / 2;
-                background: Math.mod(k, 2) == 0 ? Theme.mu-primary : Theme.mix(Theme.mu-primary, white, 0.35);
-                opacity: root.pops > 0 && burst.t < 0.999 ? 1 - burst.t * burst.t : 0;
-            }
-            icon := Rectangle {
-                width: 18px;
-                height: 18px;
-                x: (parent.width - self.width) / 2;
+            star := Rectangle {
+                x: parent.width - self.width;
+                width: 36px;
+                height: 36px;
                 y: (parent.height - self.height) / 2;
-                transform-scale: root.star-down ? 0.78 : root.star-hot ? 1.12 : 1;
-                transform-origin: { x: self.width / 2, y: self.height / 2 };
-                animate transform-scale { duration: root.star-down ? 110ms : 420ms; easing: root.star-down ? ease-out : spring(0.45); }
-                Ico {
-                    source: Icons.star-outline;
-                    size: 18px;
-                    color: root.star-hot ? Theme.mu-primary : Theme.mu-text-dim;
-                    opacity: item.favorite ? 0 : 1;
-                    transform-scale: item.favorite ? 0.5 : 1;
-                    transform-origin: { x: self.width / 2, y: self.height / 2 };
-                    animate opacity { duration: item.favorite ? 90ms : 160ms; delay: item.favorite ? 0ms : 60ms; }
-                    animate transform-scale { duration: item.favorite ? 120ms : 360ms; delay: item.favorite ? 0ms : 60ms; easing: item.favorite ? ease-in : spring(0.3); }
-                    animate color { duration: 150ms; }
+                border-radius: 18px;
+                background: root.star-down ? Theme.alpha(Theme.mu-primary, 0.22)
+                    : root.star-hot ? Theme.alpha(Theme.mu-primary, 0.12) : transparent;
+                animate background { duration: 150ms; }
+                burst := Replay { gen: root.pops; length: 620ms; curve: cubic-bezier(0.23, 1, 0.32, 1); }
+                Rectangle {
+                    property <length> size: 12px + 24px * burst.t;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: size;
+                    height: size;
+                    border-radius: self.width / 2;
+                    border-width: 1px + 3px * (1 - burst.t);
+                    border-color: Theme.mu-primary;
+                    opacity: root.pops > 0 ? 0.8 * (1 - burst.t) : 0;
                 }
-                Ico {
-                    source: Icons.star;
-                    size: 18px;
-                    color: Theme.mu-primary;
-                    opacity: item.favorite ? 1 : 0;
-                    transform-scale: item.favorite ? 1 : 0.4;
-                    transform-rotation: item.favorite ? 0deg : -72deg;
-                    transform-origin: { x: self.width / 2, y: self.height / 2 };
-                    animate opacity { duration: item.favorite ? 120ms : 140ms; }
-                    animate transform-scale { duration: item.favorite ? 560ms : 160ms; easing: item.favorite ? spring(0.55) : cubic-bezier(0.3, 0, 0.8, 0.15); }
-                    animate transform-rotation { duration: item.favorite ? 620ms : 160ms; easing: item.favorite ? spring(0.35) : cubic-bezier(0.3, 0, 0.8, 0.15); }
+                for k in 8: Rectangle {
+                    property <angle> a: k * 45deg + 22.5deg;
+                    property <length> reach: (Math.mod(k, 2) == 0 ? 17px : 13px) * burst.t + 5px;
+                    property <length> dot: (Math.mod(k, 2) == 0 ? 4px : 3px) * (1 - 0.7 * burst.t);
+                    x: parent.width / 2 + reach * Math.cos(a) - self.width / 2;
+                    y: parent.height / 2 + reach * Math.sin(a) - self.height / 2;
+                    width: dot;
+                    height: dot;
+                    border-radius: self.width / 2;
+                    background: Math.mod(k, 2) == 0 ? Theme.mu-primary : Theme.mix(Theme.mu-primary, white, 0.35);
+                    opacity: root.pops > 0 && burst.t < 0.999 ? 1 - burst.t * burst.t : 0;
                 }
-            }
-            sta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    if !item.favorite { root.pops += 1; }
-                    root.fav(!item.favorite);
+                icon := Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    transform-scale: root.star-down ? 0.78 : root.star-hot ? 1.12 : 1;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    animate transform-scale { duration: root.star-down ? 110ms : 420ms; easing: root.star-down ? ease-out : spring(0.45); }
+                    Ico {
+                        source: Icons.star-outline;
+                        size: 18px;
+                        color: root.star-hot ? Theme.mu-primary : Theme.mu-text-dim;
+                        opacity: item.favorite ? 0 : 1;
+                        transform-scale: item.favorite ? 0.5 : 1;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        animate opacity { duration: item.favorite ? 90ms : 160ms; delay: item.favorite ? 0ms : 60ms; }
+                        animate transform-scale { duration: item.favorite ? 120ms : 360ms; delay: item.favorite ? 0ms : 60ms; easing: item.favorite ? ease-in : spring(0.3); }
+                        animate color { duration: 150ms; }
+                    }
+                    Ico {
+                        source: Icons.star;
+                        size: 18px;
+                        color: Theme.mu-primary;
+                        opacity: item.favorite ? 1 : 0;
+                        transform-scale: item.favorite ? 1 : 0.4;
+                        transform-rotation: item.favorite ? 0deg : -72deg;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        animate opacity { duration: item.favorite ? 120ms : 140ms; }
+                        animate transform-scale { duration: item.favorite ? 560ms : 160ms; easing: item.favorite ? spring(0.55) : cubic-bezier(0.3, 0, 0.8, 0.15); }
+                        animate transform-rotation { duration: item.favorite ? 620ms : 160ms; easing: item.favorite ? spring(0.35) : cubic-bezier(0.3, 0, 0.8, 0.15); }
+                    }
+                }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if !item.favorite { root.pops += 1; }
+                        root.fav(!item.favorite);
+                    }
                 }
             }
         }
@@ -695,6 +723,14 @@ component TrackPanel inherits Rectangle {
                         color: favorite-button.hot || MusicApi.favorites-view ? Theme.mu-primary : Theme.mu-text-dim;
                     }
                 }
+                PadHint {
+                    button: PadButton.south;
+                    offered: root.controller-active && root.controller-focus == MusicFocus.favorites;
+                    x: parent.width - self.width - 10px;
+                    y: (parent.height - self.height) / 2;
+                    ink: Theme.mu-text;
+                    surface: Theme.mu-surface-container;
+                }
                 fta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { MusicApi.favorites-clicked(); }
@@ -714,11 +750,10 @@ component TrackPanel inherits Rectangle {
                 property <int> selection: MusicApi.controller-selection;
                 property <bool> tracks-focused: root.controller-active && root.controller-focus == MusicFocus.tracks;
                 changed tracks-focused => { if self.tracks-focused { self.reveal-selection(); } }
-                changed selection => { self.reveal-selection(); }
+                changed selection => { if self.tracks-focused { self.reveal-selection(); } }
                 function reveal-selection() {
                     let y = self.selection * 52px;
-                    if y < self.offset { self.scroll-to(y); }
-                    if y + 52px > self.offset + self.height { self.scroll-to(y + 52px - self.height); }
+                    self.reveal-range(y, y + 52px);
                 }
 
                 height: list.height;

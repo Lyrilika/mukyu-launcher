@@ -1,4 +1,5 @@
 import { Theme, Ease, Icons } from "theme.slint";
+import { ControllerApi, PadButton, PadHint, PadFocusHint } from "controller.slint";
 
 export component Ico inherits Image {
     in property <color> color: Theme.fg;
@@ -54,9 +55,11 @@ export component Btn inherits Rectangle {
     in property <TextHorizontalAlignment> align: center;
     in property <bool> controller-focused;
     in property <bool> controller-pressed;
+    in property <bool> controller-corner-hint;
     callback clicked();
     out property <bool> hovered: enabled && (ta.has-hover || keys.has-focus || controller-focused);
     out property <bool> pressed: enabled && (ta.pressed || key-press.pressed || controller-pressed);
+    private property <bool> controller-outline: controller-corner-hint && enabled && controller-focused && !ControllerApi.hints;
     key-press := PressFeedback {
         released => { if root.enabled && keys.has-focus { root.clicked(); } }
     }
@@ -86,8 +89,8 @@ export component Btn inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: pressed ? radius-pressed : radius;
     background: pressed ? bg-pressed : hovered ? bg-hover : bg;
-    border-width: border == transparent && border-hover == transparent ? 0px : 1px;
-    border-color: hovered ? border-hover : border;
+    border-width: controller-outline ? 2px : border == transparent && border-hover == transparent ? 0px : 1px;
+    border-color: controller-outline ? fg-hover : hovered ? border-hover : border;
     opacity: enabled ? 1.0 : disabled-opacity;
     transform-scale: pressed ? pressed-scale : 1.0;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
@@ -119,6 +122,11 @@ export component Btn inherits Rectangle {
             animate color { duration: 180ms; }
         }
         @children
+    }
+
+    if root.controller-corner-hint: PadFocusHint {
+        offered: root.enabled && root.controller-focused;
+        x: root.width - self.badge-width + 4px;
     }
 
     ta := TouchArea {
@@ -248,6 +256,7 @@ export component CheckBox inherits Rectangle {
     }
     property <bool> hovered: ta.has-hover || keys.has-focus || controller-focused;
     property <bool> down: ta.pressed || key-press.pressed || controller-pressed;
+    private property <bool> controller-outline: controller-focused && !ControllerApi.hints;
     height: max(box.height, label.preferred-height) + 6px;
     preferred-width: box.width + 10px + label.preferred-width;
     min-width: self.preferred-width;
@@ -257,8 +266,8 @@ export component CheckBox inherits Rectangle {
         height: 18px;
         border-radius: 5px;
         background: root.checked ? (root.hovered ? Theme.accent-hover : Theme.accent) : root.hovered ? Theme.alpha(Theme.accent, 0.12) : transparent;
-        border-width: root.checked ? 0px : 1.5px;
-        border-color: root.hovered ? Theme.accent : Theme.alpha(Theme.fg, 0.35);
+        border-width: root.controller-outline ? 2px : root.checked ? 0px : 1.5px;
+        border-color: root.controller-outline ? Theme.fg : root.hovered ? Theme.accent : Theme.alpha(Theme.fg, 0.35);
         transform-scale: root.down ? 0.86 : 1;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
         animate background, border-color { duration: 160ms; easing: ease-out; }
@@ -274,6 +283,11 @@ export component CheckBox inherits Rectangle {
             animate opacity { duration: 140ms; easing: ease-out; }
             animate transform-scale { duration: 320ms; easing: Ease.spring; }
             animate transform-rotation { duration: 320ms; easing: Ease.soft-spring; }
+        }
+        PadFocusHint {
+            offered: root.controller-focused;
+            x: parent.width - self.badge-width + 4px;
+            size: 16px;
         }
     }
     label := Text {
@@ -469,12 +483,55 @@ export struct MenuItem {
 export component ScrollBox inherits Flickable {
     out property <length> offset: -self.content-y;
     out property <length> max-offset: max(0px, self.content-height - self.height);
+    private property <length> motion-start;
+    private property <length> motion-target;
+    private property <duration> motion-time;
+    private property <duration> motion-duration;
 
     content-width: self.width;
     mouse-drag-pan-enabled: true;
+    flicked => { motion.stop(); }
 
     public function scroll-to(y: length) {
+        motion.stop();
         self.content-y = -clamp(y, 0px, self.max-offset);
+    }
+
+    public function reveal-range(top: length, bottom: length) {
+        let target = motion.running ? clamp(self.motion-target, 0px, self.max-offset) : self.offset;
+        if top < target {
+            self.ease-to(top);
+        } else if bottom > target + self.height {
+            self.ease-to(bottom - self.height);
+        }
+    }
+
+    function ease-to(y: length) {
+        let target = clamp(y, 0px, self.max-offset);
+        if motion.running && target == self.motion-target { return; }
+        let start = self.offset;
+        if abs(target - start) < 0.5px {
+            self.scroll-to(target);
+            return;
+        }
+        self.content-y = -start;
+        self.motion-start = start;
+        self.motion-target = target;
+        self.motion-time = animation-tick();
+        self.motion-duration = clamp(110ms + abs(target - start) / 1px * 0.4ms, 140ms, 240ms);
+        if !motion.running { motion.start(); }
+    }
+
+    motion := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            let t = clamp((animation-tick() - root.motion-time) / root.motion-duration, 0, 1);
+            let target = clamp(root.motion-target, 0px, root.max-offset);
+            let eased = 1 - pow(1 - t, 3);
+            root.content-y = -clamp(root.motion-start + (target - root.motion-start) * eased, 0px, root.max-offset);
+            if t >= 1 { self.stop(); }
+        }
     }
 }
 
@@ -608,8 +665,8 @@ export component Dropdown inherits Rectangle {
         animate background { duration: root.down ? 85ms : 200ms; }
     }
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: 14px + (root.centered ? dropdown-hint.width : 0px);
+        padding-right: 14px + dropdown-hint.width;
         spacing: 8px;
         if centered: Rectangle { width: 16px; }
         Text {
@@ -632,6 +689,15 @@ export component Dropdown inherits Rectangle {
             animate opacity { duration: 155ms; }
             animate transform-rotation { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
         }
+    }
+    dropdown-hint := PadHint {
+        button: PadButton.south;
+        offered: root.selected-by-controller && root.items.length > 0 && !root.open;
+        x: root.width - self.width - 14px;
+        y: (root.height - self.height) / 2;
+        ink: root.fg;
+        surface: root.bg;
+        gap: 4px;
     }
     trigger := FocusScope {
         focus-on-click: false;
@@ -679,10 +745,7 @@ export component Dropdown inherits Rectangle {
                     if root.open && !row-press.pressed {
                         root.pointed = clamp(root.pointed + (e.text == Key.UpArrow ? -1 : 1), 0, root.items.length - 1);
                         let y = 6px + root.pointed * 44px;
-                        if y < list-scroll.offset { list-scroll.scroll-to(y); }
-                        if y + 44px > list-scroll.offset + list-scroll.height {
-                            list-scroll.scroll-to(y + 44px - list-scroll.height);
-                        }
+                        list-scroll.reveal-range(y, y + 44px);
                     }
                     return accept;
                 }

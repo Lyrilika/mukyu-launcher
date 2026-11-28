@@ -31,10 +31,17 @@ pub struct ThemeSettings {
     pub library_view: LibraryView,
     #[serde(default)]
     pub hide_library_view_button: bool,
+    #[serde(default = "default_controller_ui")]
+    pub controller_ui: i32,
+    #[serde(default)]
+    pub controller_layout: i32,
 }
 
 fn default_mode() -> String {
     "dark".into()
+}
+fn default_controller_ui() -> i32 {
+    2
 }
 fn default_accent() -> String {
     DEFAULT_ACCENT.into()
@@ -48,6 +55,8 @@ impl Default for ThemeSettings {
             system_title_bar: false,
             library_view: LibraryView::default(),
             hide_library_view_button: false,
+            controller_ui: default_controller_ui(),
+            controller_layout: 0,
         }
     }
 }
@@ -62,6 +71,8 @@ impl ThemeSettings {
         if s.mode != "dark" && s.mode != "light" {
             s.mode = "dark".into();
         }
+        if !(0..=2).contains(&s.controller_ui) { s.controller_ui = default_controller_ui(); }
+        if !(0..=3).contains(&s.controller_layout) { s.controller_layout = 0; }
         s.accent_color = normalize_hex(&s.accent_color).unwrap_or_else(default_accent);
         s
     }

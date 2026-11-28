@@ -9,7 +9,7 @@ use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer};
 use super::{ctx, post, Ctx};
 use crate::pdf::{PdfEvent, PdfWorker};
 use crate::printworks as pw;
-use crate::ReaderWindow;
+use crate::{ControllerApi, ReaderWindow};
 
 const UI_HIDE: Duration = Duration::from_millis(2600);
 const CACHE_RADIUS: i64 = 3;
@@ -55,6 +55,17 @@ pub(super) fn focused_reader(c: &Ctx) -> Option<ReaderWindow> {
         (!reader.closed && super::controller::focused(reader.window.window()))
             .then(|| reader.window.clone_strong())
     })
+}
+
+pub(super) fn sync_controller(c: &Ctx) {
+    let api = c.app.global::<ControllerApi>();
+    let hints = api.get_hints();
+    let layout = api.get_glyph_layout();
+    for reader in c.readers.borrow().iter() {
+        let window = &reader.0.borrow().window;
+        window.set_controller_hints(hints);
+        window.set_controller_layout(layout);
+    }
 }
 
 impl Reader {
@@ -113,6 +124,14 @@ pub fn open(c: &Rc<Ctx>, name: &str) {
         tick: slint::Timer::default(),
     }));
     c.readers.borrow_mut().push(Reader(inner.clone()));
+    sync_controller(c);
+    {
+        use slint::winit_030::{EventResult, WinitWindowAccessor};
+        window.window().on_winit_window_event(|_, event| {
+            super::controller::desktop_input(event);
+            EventResult::Propagate
+        });
+    }
     OPEN_READERS.with(|n| n.set(n.get() + 1));
 
     let w = Rc::downgrade(&inner);

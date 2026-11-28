@@ -239,6 +239,7 @@ fn setup_settings(c: &Rc<Ctx>) {
         settings.hide_library_view_button = hidden;
         settings.save();
     });
+    controller::setup_ui(c);
     c.sync_picker();
 
     s.on_hsv_color(|h, sat, v| color(hsv_to_rgb(h as f64, sat as f64, v as f64)));
@@ -320,12 +321,7 @@ fn setup_app_api(c: &Rc<Ctx>) {
     });
     let app = c.app.as_weak();
     c.app.window().on_winit_window_event(move |window, event| {
-        if matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. }) {
-            if let Some(app) = app.upgrade() {
-                app.set_controller_active(false);
-                app.global::<crate::GamesApi>().set_controller_active(false);
-            }
-        }
+        controller::desktop_input(event);
         if matches!(event, WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
             if let Some(app) = app.upgrade() {
                 if let Some(expanded) = window.with_winit_window(|native| {

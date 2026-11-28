@@ -19,8 +19,8 @@ use slint::{ComponentHandle, Timer, TimerMode, Window};
 
 use super::{ctx, reader_ui, Ctx};
 use crate::{
-    AppApi, ChangelogApi, DialogApi, DownloadApi, GameSettingsApi, GamesApi, SettingsApi,
-    UpdateApi, WindowInfo,
+    AppApi, ChangelogApi, ControllerApi, ControllerDevice, DialogApi, DownloadApi, GameSettingsApi,
+    GamesApi, SettingsApi, UpdateApi, WindowInfo,
 };
 
 const IDLE_POLL: Duration = Duration::from_millis(180);
@@ -76,6 +76,7 @@ struct Sample {
     buttons: [bool; BUTTON_ACTIONS.len()],
     dpad: (i32, i32),
     sticks: [(i32, i32); 2],
+    extra: u32,
 }
 
 impl Sample {
@@ -130,6 +131,8 @@ struct Navigation {
     direction: Option<Direction>,
     repeat_at: Option<Instant>,
     armed: bool,
+    extra: u32,
+    fresh: bool,
 }
 
 impl Navigation {
@@ -141,14 +144,21 @@ impl Navigation {
             .zip(self.buttons)
             .position(|(down, old)| *down && !old);
         self.buttons = sample.buttons;
+        let extra_pressed = sample.extra & !self.extra != 0;
+        self.extra = sample.extra;
+        self.fresh = false;
         if !focused || !self.armed {
-            self.armed = focused && new_direction.is_none() && !self.buttons.contains(&true);
+            self.armed = focused
+                && new_direction.is_none()
+                && !self.buttons.contains(&true)
+                && self.extra == 0;
             self.direction = None;
             self.repeat_at = None;
             return None;
         }
 
         let moved = new_direction != self.direction;
+        self.fresh = pressed.is_some() || extra_pressed || (moved && new_direction.is_some());
         self.direction = new_direction;
         let navigation = if moved {
             self.repeat_at = new_direction.map(|_| now + FIRST_REPEAT);
@@ -163,8 +173,68 @@ impl Navigation {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct Device {
+    id: i64,
+    name: String,
+    layout: i32,
+}
+
+impl Device {
+    fn new(id: i64, name: *const std::ffi::c_char, layout: i32, vendor: u16) -> Self {
+        let name = if name.is_null() {
+            String::from("Gamepad")
+        } else {
+            unsafe { std::ffi::CStr::from_ptr(name) }
+                .to_string_lossy()
+                .trim()
+                .to_owned()
+        };
+        let name = if name.is_empty() {
+            String::from("Gamepad")
+        } else {
+            name
+        };
+        let lower = name.to_ascii_lowercase();
+        let layout = match (layout, vendor) {
+            (1..=3, _) => layout,
+            (_, 0x054c) => 2,
+            (_, 0x057e) => 3,
+            (_, 0x045e) => 1,
+            _ if ["dualsense", "dualshock", "playstation"]
+                .iter()
+                .any(|family| lower.contains(family)) =>
+            {
+                2
+            }
+            _ if ["nintendo", "joy-con", "switch pro"]
+                .iter()
+                .any(|family| lower.contains(family)) =>
+            {
+                3
+            }
+            _ if lower.contains("xbox") || lower.contains("xinput") => 1,
+            _ => 0,
+        };
+        Self { id, name, layout }
+    }
+}
+
+fn sdl3_layout(kind: SDL_GamepadType) -> i32 {
+    match kind {
+        SDL_GAMEPAD_TYPE_PS3 | SDL_GAMEPAD_TYPE_PS4 | SDL_GAMEPAD_TYPE_PS5 => 2,
+        SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO
+        | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT
+        | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT
+        | SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR => 3,
+        SDL_GAMEPAD_TYPE_XBOX360 | SDL_GAMEPAD_TYPE_XBOXONE | SDL_GAMEPAD_TYPE_STEAM => 1,
+        _ => 0,
+    }
+}
+
 struct Pad {
     id: SDL_JoystickID,
+    device: Device,
     handle: NonNull<SDL_Gamepad>,
     navigation: Navigation,
 }
@@ -193,6 +263,24 @@ impl Pad {
                 (axis(SDL_GAMEPAD_AXIS_LEFTX), axis(SDL_GAMEPAD_AXIS_LEFTY)),
                 (axis(SDL_GAMEPAD_AXIS_RIGHTX), axis(SDL_GAMEPAD_AXIS_RIGHTY)),
             ],
+            extra: [
+                SDL_GAMEPAD_BUTTON_BACK,
+                SDL_GAMEPAD_BUTTON_GUIDE,
+                SDL_GAMEPAD_BUTTON_LEFT_STICK,
+                SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+                SDL_GAMEPAD_BUTTON_MISC1,
+                SDL_GAMEPAD_BUTTON_TOUCHPAD,
+                SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,
+                SDL_GAMEPAD_BUTTON_LEFT_PADDLE1,
+                SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2,
+                SDL_GAMEPAD_BUTTON_LEFT_PADDLE2,
+            ]
+            .into_iter()
+            .enumerate()
+            .fold(0, |bits, (index, key)| {
+                bits | (u32::from(button(key)) << index)
+            }) | (u32::from(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > STICK_ENTER) << 16)
+                | (u32::from(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > STICK_ENTER) << 17),
         }
     }
 }
@@ -231,8 +319,24 @@ impl Gamepads {
                     let id = unsafe { event.gdevice.which };
                     if !self.pads.iter().any(|pad| pad.id == id) {
                         if let Some(handle) = NonNull::new(unsafe { SDL_OpenGamepad(id) }) {
+                            let device = unsafe {
+                                let pad = handle.as_ptr();
+                                let layout = sdl3_layout(SDL_GetRealGamepadType(pad));
+                                let layout = if layout == 0 {
+                                    sdl3_layout(SDL_GetGamepadType(pad))
+                                } else {
+                                    layout
+                                };
+                                Device::new(
+                                    i64::from(id.0),
+                                    SDL_GetGamepadName(pad),
+                                    layout,
+                                    SDL_GetGamepadVendor(pad),
+                                )
+                            };
                             self.pads.push(Pad {
                                 id,
+                                device,
                                 handle,
                                 navigation: Navigation::default(),
                             });
@@ -308,10 +412,28 @@ impl ControllerInput {
         }
     }
 
-    fn has_pads(&self) -> bool {
+    fn devices(&self) -> impl Iterator<Item = &Device> {
+        let sdl3 = match self {
+            Self::Sdl3(pads) => pads.pads.as_slice(),
+            _ => &[],
+        };
+        let sdl2 = match self {
+            Self::Sdl2(pads) => Some(pads),
+            _ => None,
+        };
+        sdl3.iter()
+            .map(|pad| &pad.device)
+            .chain(sdl2.into_iter().flat_map(sdl2::Gamepads::devices))
+    }
+
+    fn fresh_device(&self) -> Option<&Device> {
         match self {
-            Self::Sdl3(gamepads) => !gamepads.pads.is_empty(),
-            Self::Sdl2(gamepads) => gamepads.has_pads(),
+            Self::Sdl3(gamepads) => gamepads
+                .pads
+                .iter()
+                .find(|pad| pad.navigation.fresh)
+                .map(|pad| &pad.device),
+            Self::Sdl2(gamepads) => gamepads.fresh_device(),
         }
     }
 }
@@ -322,11 +444,79 @@ pub(super) fn focused(window: &Window) -> bool {
         .unwrap_or(false)
 }
 
+pub(super) fn setup_ui(c: &Ctx) {
+    let api = c.app.global::<ControllerApi>();
+    {
+        let settings = c.theme.borrow();
+        api.set_mode(settings.controller_ui);
+        api.set_layout(settings.controller_layout);
+    }
+    api.on_set_mode(|mode| {
+        if !(0..=2).contains(&mode) {
+            return;
+        }
+        let c = ctx();
+        c.app.global::<ControllerApi>().set_mode(mode);
+        let mut settings = c.theme.borrow_mut();
+        settings.controller_ui = mode;
+        settings.save();
+        reader_ui::sync_controller(&c);
+    });
+    api.on_set_layout(|layout| {
+        if !(0..=3).contains(&layout) {
+            return;
+        }
+        let c = ctx();
+        c.app.global::<ControllerApi>().set_layout(layout);
+        let mut settings = c.theme.borrow_mut();
+        settings.controller_layout = layout;
+        settings.save();
+        reader_ui::sync_controller(&c);
+    });
+}
+
+pub(super) fn desktop_input(event: &slint::winit_030::winit::event::WindowEvent) {
+    use slint::winit_030::winit::event::{ElementState, KeyEvent, WindowEvent};
+    if matches!(
+        event,
+        WindowEvent::CursorMoved { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+            | WindowEvent::KeyboardInput {
+                event: KeyEvent {
+                    state: ElementState::Pressed,
+                    ..
+                },
+                ..
+            }
+    ) {
+        let c = ctx();
+        if c.app.get_controller_active() {
+            set_controller_input(&c, false);
+        }
+    }
+}
+
+fn set_controller_input(c: &Ctx, active: bool) {
+    let api = c.app.global::<ControllerApi>();
+    c.app.set_controller_active(active);
+    c.app.global::<GamesApi>().set_controller_active(active);
+    if api.get_controller_input() != active {
+        api.set_controller_input(active);
+        reader_ui::sync_controller(c);
+    }
+}
+
 pub(super) fn start() -> Option<Rc<Timer>> {
     let gamepads = std::cell::RefCell::new(ControllerInput::new()?);
     let timer = Rc::new(Timer::default());
     let weak_timer = Rc::downgrade(&timer);
     let interval = std::cell::Cell::new(IDLE_POLL);
+    let connected = std::cell::RefCell::new(Vec::<Device>::new());
+    let last_pad = std::cell::Cell::new(None::<i64>);
     timer.start(TimerMode::Repeated, IDLE_POLL, move || {
         let c = ctx();
         let reader = reader_ui::focused_reader(&c);
@@ -334,7 +524,39 @@ pub(super) fn start() -> Option<Rc<Timer>> {
             && !c.app.global::<GameSettingsApi>().get_picker_open();
         let mut gamepads = gamepads.borrow_mut();
         let action = gamepads.poll(active);
-        let next_interval = if !gamepads.has_pads() || !active {
+        let mut known = connected.borrow_mut();
+        let api = c.app.global::<ControllerApi>();
+        if !gamepads.devices().eq(known.iter()) {
+            *known = gamepads.devices().cloned().collect();
+            let devices = known
+                .iter()
+                .map(|device| ControllerDevice {
+                    name: device.name.as_str().into(),
+                    layout: device.layout,
+                })
+                .collect::<Vec<_>>();
+            api.set_devices(slint::ModelRc::new(slint::VecModel::from(devices)));
+        }
+        let fresh = gamepads.fresh_device();
+        if let Some(device) = fresh {
+            last_pad.set(Some(device.id));
+        }
+        let selected = known
+            .iter()
+            .find(|device| Some(device.id) == last_pad.get())
+            .or(known.first());
+        let layout = selected.map_or(1, |device| device.layout.max(1));
+        if api.get_detected_layout() != layout {
+            api.set_detected_layout(layout);
+            reader_ui::sync_controller(&c);
+        }
+        let switched = fresh.is_some() && !c.app.get_controller_active();
+        if switched && action != Some(Action::Favorite) {
+            set_controller_input(&c, true);
+        } else if known.is_empty() && c.app.get_controller_active() {
+            set_controller_input(&c, false);
+        }
+        let next_interval = if known.is_empty() || !active {
             IDLE_POLL
         } else {
             ACTIVE_POLL
@@ -344,8 +566,11 @@ pub(super) fn start() -> Option<Rc<Timer>> {
                 timer.set_interval(next_interval);
             }
         }
-        if let Some(action) = action {
+        if let Some(action) = action.filter(|_| switched || c.app.get_controller_active()) {
             dispatch(&c, reader.as_ref(), action);
+        }
+        if switched && action == Some(Action::Favorite) {
+            set_controller_input(&c, true);
         }
     });
     Some(timer)
@@ -366,14 +591,19 @@ fn popup_action(window: &Window, action: Action) {
     }
 }
 
+fn dispatch_reader(reader: &crate::ReaderWindow, action: Action) {
+    match action {
+        Action::Accept => reader.invoke_poke(),
+        Action::Back => reader.invoke_close_reader(),
+        Action::Move(Direction::Right) => reader.invoke_next(),
+        Action::Move(Direction::Left) => reader.invoke_prev(),
+        _ => {}
+    }
+}
+
 fn dispatch(c: &Rc<Ctx>, reader: Option<&crate::ReaderWindow>, action: Action) {
     if let Some(reader) = reader {
-        match action {
-            Action::Back => reader.invoke_close_reader(),
-            Action::Accept | Action::Move(Direction::Right) => reader.invoke_next(),
-            Action::Move(Direction::Left) => reader.invoke_prev(),
-            _ => {}
-        }
+        dispatch_reader(reader, action);
         return;
     }
 
@@ -391,12 +621,10 @@ fn dispatch(c: &Rc<Ctx>, reader: Option<&crate::ReaderWindow>, action: Action) {
         settings.get_open() || update_overlay || action_dialog || c.app.get_game_settings_active();
     let api = c.app.global::<AppApi>();
     if popup {
-        c.app.set_controller_active(true);
         popup_action(c.app.window(), action);
         return;
     }
     if overlay {
-        c.app.set_controller_active(true);
         match action {
             Action::Back => api.invoke_escape(),
             Action::Accept => c.app.invoke_controller_dialog_accept(),
@@ -413,8 +641,6 @@ fn dispatch(c: &Rc<Ctx>, reader: Option<&crate::ReaderWindow>, action: Action) {
         return;
     }
 
-    c.app.set_controller_active(true);
-    c.app.global::<GamesApi>().set_controller_active(true);
     match action {
         Action::Move(direction) => {
             let (x, y) = direction.delta();
@@ -509,11 +735,32 @@ mod tests {
         assert_ne!(id.0, 0);
         assert_eq!(gamepads.poll(true), None);
         let pad = gamepads.pads.iter().find(|pad| pad.id == id).unwrap();
+        assert_eq!(pad.device.name, "Mukyu test controller");
+        assert!(!pad.navigation.fresh);
         let joystick = unsafe { SDL_GetGamepadJoystick(pad.handle.as_ptr()) };
         assert!(unsafe {
             SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH.0, true)
         });
         assert_eq!(gamepads.poll(true), Some(Action::Accept));
+        assert!(
+            gamepads
+                .pads
+                .iter()
+                .find(|pad| pad.id == id)
+                .unwrap()
+                .navigation
+                .fresh
+        );
+        assert_eq!(gamepads.poll(true), None);
+        assert!(
+            !gamepads
+                .pads
+                .iter()
+                .find(|pad| pad.id == id)
+                .unwrap()
+                .navigation
+                .fresh
+        );
         assert!(unsafe {
             SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH.0, false)
         });
@@ -547,6 +794,33 @@ mod tests {
         assert!(unsafe { SDL_DetachVirtualJoystick(id) });
         assert_eq!(gamepads.poll(true), None);
         assert!(gamepads.pads.iter().all(|pad| pad.id != id));
+    }
+
+    #[test]
+    fn hints_switch_only_on_new_input() {
+        let now = Instant::now();
+        let mut nav = Navigation::default();
+        let right = || Sample {
+            dpad: (1, 0),
+            ..Sample::default()
+        };
+        nav.update(Sample::default(), true, now);
+        assert!(!nav.fresh);
+        nav.update(right(), true, now);
+        assert!(nav.fresh);
+        assert_eq!(
+            nav.update(right(), true, now + FIRST_REPEAT),
+            Some(Action::Move(Direction::Right))
+        );
+        assert!(!nav.fresh);
+        nav.update(Sample::default(), true, now + FIRST_REPEAT);
+        assert!(!nav.fresh);
+        let trigger = Sample {
+            extra: 1 << 16,
+            ..Sample::default()
+        };
+        assert_eq!(nav.update(trigger, true, now + FIRST_REPEAT), None);
+        assert!(nav.fresh);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { Theme, Ease, Icons } from "theme.slint";
 import { Ico, IconBtn, Btn, Field, ProgressTrack, ScrollBox, Dropdown, MenuItem, WrapText, WindowInfo } from "widgets.slint";
 import { SettingsApi } from "settings.slint";
+import { ControllerApi, PadButton, PadHint, PadFocusHint } from "controller.slint";
 
 export struct GameCardData {
     key: string,
@@ -71,12 +72,13 @@ component SettingsCog inherits Rectangle {
     in property <bool> open;
     in property <bool> blocked;
     in property <bool> always-visible: false;
+    in property <bool> pad-target;
     in property <bool> controller-pressed;
     callback clicked();
     private property <bool> down: !blocked && (ta.pressed || controller-pressed);
     private property <bool> hot: !blocked && (ta.has-hover || keys.has-focus || controller-pressed);
     out property <bool> hovered: ta.has-hover;
-    property <bool> shown: always-visible || ((card-hover || ta.has-hover) && !blocked) || open;
+    property <bool> shown: always-visible || ((card-hover || ta.has-hover || (root.pad-target && ControllerApi.hints)) && !blocked) || open;
     width: 34px;
     height: 34px;
     border-radius: open ? 10px : self.width / 2;
@@ -113,6 +115,14 @@ component SettingsCog inherits Rectangle {
             reject
         }
     }
+    if root.pad-target: PadHint {
+        button: PadButton.north;
+        offered: !root.blocked;
+        x: root.always-visible ? root.width + 5px : -self.width - 5px;
+        y: (parent.height - self.height) / 2;
+        surface: root.always-visible ? Theme.surface-high : #211c22f5;
+        ink: root.always-visible ? Theme.fg : white;
+    }
     ta := TouchArea {
         enabled: root.shown && (!root.always-visible || !root.blocked);
         mouse-cursor: pointer;
@@ -145,6 +155,7 @@ export component GameCard inherits Rectangle {
     in property <int> index;
     in property <bool> running;
     in property <bool> settings-active;
+    in property <bool> pad-target;
     in property <bool> controller-selected;
     in property <bool> controller-pressed;
     in property <bool> settings-pressed;
@@ -277,7 +288,16 @@ export component GameCard inherits Rectangle {
                 }
             }
 
+            if root.pad-target: PadHint {
+                button: PadButton.south;
+                offered: root.enabled && !root.blocked && !root.running;
+                x: cover.x + 10px;
+                y: cover.y + cover.height - self.height - 9px;
+                surface: #211c22f5;
+                ink: white;
+            }
             cog := SettingsCog {
+                pad-target: root.pad-target;
                 controller-pressed: root.settings-pressed;
                 x: cover.x + cover.width - self.width - 8px;
                 y: cover.y + 8px;
@@ -426,6 +446,7 @@ component GameSettingsButton inherits Btn {
     in property <bool> selected: false;
     callback reveal(length, length);
     controller-focused: selected;
+    controller-corner-hint: ControllerApi.controller-input;
     changed selected => { if root.selected { root.reveal(root.absolute-position.y, root.height); } }
 }
 
@@ -499,10 +520,7 @@ export component GameSettingsDialog inherits Rectangle {
 
     function reveal(y: length, height: length) {
         let local = y - scroll.absolute-position.y + scroll.offset;
-        if local < scroll.offset { scroll.scroll-to(local - 8px); }
-        else if local + height > scroll.offset + scroll.height {
-            scroll.scroll-to(local + height - scroll.height + 8px);
-        }
+        scroll.reveal-range(local - 8px, local + height + 8px);
     }
 
     keys := FocusScope {
@@ -535,7 +553,13 @@ export component GameSettingsDialog inherits Rectangle {
                 weight: 800;
                 ink: Theme.fg;
             }
-            IconBtn {
+            PadHint {
+                button: PadButton.east;
+                offered: root.active && !GameSettingsApi.picker-open;
+                x: close-action.x - self.width - 4px;
+                y: close-action.y + (close-action.height - self.height) / 2;
+            }
+            close-action := IconBtn {
                 x: parent.width - 40px;
                 y: 10px;
                 size: 30px;
@@ -545,11 +569,19 @@ export component GameSettingsDialog inherits Rectangle {
                 fg: Theme.fg-dim;
                 controller-focused: root.active && root.selection == root.close-index;
                 controller-pressed: root.controller-pressed && self.controller-focused;
+                border-width: self.controller-focused && ControllerApi.controller-input && !ControllerApi.hints ? 2px : 0px;
+                border-color: Theme.fg;
                 enabled: root.active && !GameSettingsApi.picker-open;
                 accessible-role: button;
                 accessible-label: "Close game settings";
                 accessible-action-default => { if self.enabled { GameSettingsApi.close(); } }
                 clicked => { GameSettingsApi.close(); }
+            }
+            PadFocusHint {
+                offered: close-action.enabled && close-action.controller-focused && ControllerApi.controller-input;
+                x: close-action.x + close-action.width - self.badge-width + 4px;
+                y: close-action.y - 6px;
+                size: 18px;
             }
         }
 
@@ -743,8 +775,8 @@ component LibraryViewButton inherits Rectangle {
     private property <length> window-width: WindowInfo.width;
     private property <length> window-height: WindowInfo.height;
 
-    width: 38px;
-    height: 36px;
+    width: 44px;
+    height: 40px;
 
     forward-focus: keys;
     accessible-role: button;
@@ -817,15 +849,20 @@ component LibraryViewButton inherits Rectangle {
         }
     }
 
-    Ico {
-        source: Icons.chevron-down;
-        size: 18px;
-        color: root.open || keys.has-focus ? Theme.accent : Theme.alpha(Theme.fg, pointer.has-hover ? 0.94 : 0.68);
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 4.5 9.75 L 11 16.25 A 1.414 1.414 0 0 0 13 16.25 L 19.5 9.75 A 1.414 1.414 0 0 0 17.5 7.75 L 12 13.25 L 6.5 7.75 A 1.414 1.414 0 0 0 4.5 9.75 Z";
+        fill: root.open || keys.has-focus ? Theme.accent : pointer.has-hover ? Theme.fg : Theme.fg-dim;
         opacity: root.enabled ? 1 : 0.45;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
         transform-rotation: root.open ? 180deg : 0deg;
         transform-scale: pointer.pressed ? 0.83 : pointer.has-hover || keys.has-focus ? 1.13 : 1;
-        animate color, opacity { duration: 155ms; easing: Ease.standard; }
+        animate fill, opacity { duration: 155ms; easing: Ease.standard; }
         animate transform-rotation { duration: 220ms; easing: cubic-bezier(0.2, 0, 0, 1); }
         animate transform-scale { duration: pointer.pressed ? 85ms : 210ms; easing: Ease.standard; }
     }
@@ -984,7 +1021,7 @@ component LibraryLaunchButton inherits Rectangle {
     private property <float> ripple: 1;
     animate ripple { duration: ripple-kick.running ? 0ms : 420ms; easing: Ease.standard; }
 
-    width: max(132px, label.preferred-width + 76px);
+    width: max(132px, label.preferred-width + 76px) + launch-hint.width;
     height: 44px;
     horizontal-stretch: 0;
     vertical-stretch: 0;
@@ -1048,7 +1085,7 @@ component LibraryLaunchButton inherits Rectangle {
             opacity: 0.25 * (1 - root.ripple);
         }
         glyph := Ico {
-            x: (parent.width - label.preferred-width - 24px) / 2 - (root.hot ? 8px : 0px);
+            x: (parent.width - label.preferred-width - 24px + launch-hint.width) / 2 - (root.hot ? 8px : 0px);
             source: root.icon;
             size: 16px;
             color: root.hot ? Theme.on-accent : Theme.accent;
@@ -1068,7 +1105,16 @@ component LibraryLaunchButton inherits Rectangle {
             accessible-role: none;
             animate color { duration: 150ms; easing: Ease.standard; }
         }
-        Ico {
+        launch-hint := PadHint {
+            x: glyph.x - self.badge-width - self.gap - 6px;
+            y: (parent.height - self.height) / 2;
+            button: PadButton.south;
+            offered: root.enabled;
+            gap: 8px;
+            ink: root.hot ? Theme.on-accent : Theme.fg;
+            surface: root.hot ? Theme.alpha(Theme.on-accent, 0.12) : Theme.surface-high;
+        }
+        hover-arrow := Ico {
             x: label.x + label.width + (root.hot ? 9px : 2px);
             source: Icons.arrow-right;
             size: 15px;
@@ -1134,6 +1180,7 @@ component LibrarySelectionMotion {
 
 component LibrarySettingsButton inherits SettingsCog {
     in property <bool> enabled;
+    pad-target: true;
 
     width: 44px;
     height: 44px;
@@ -1392,11 +1439,7 @@ component GameLibrarySplitView inherits Rectangle {
 
     changed selection => {
         let row-top = root.list-inset + root.selection * root.row-height;
-        if row-top < list.offset {
-            list.scroll-to(row-top - root.list-inset);
-        } else if row-top + root.row-height > list.offset + list.height {
-            list.scroll-to(row-top + root.row-height + root.list-inset - list.height);
-        }
+        list.reveal-range(row-top - root.list-inset, row-top + root.row-height + root.list-inset);
     }
 
     function pick(index: int, from-keyboard: bool) {
@@ -1824,10 +1867,7 @@ export component GamesPage inherits Rectangle {
             let next-column = clamp(column + dx, 0, root.cols - 1);
             root.grid-selection = min(next-row * root.cols + next-column, GamesApi.cards.length - 1);
             let y = 14px + floor(root.grid-selection / root.cols) * (root.row-h + root.gap);
-            if y < scroller.offset { scroller.scroll-to(y - 14px); }
-            if y + root.row-h > scroller.offset + scroller.height - root.running-bar-footprint {
-                scroller.scroll-to(y + root.row-h - scroller.height + root.running-bar-footprint + 8px);
-            }
+            scroller.reveal-range(y - 14px, y + root.row-h + root.running-bar-footprint + 8px);
         }
     }
 
@@ -1899,6 +1939,7 @@ export component GamesPage inherits Rectangle {
             x: root.side-pad + mod(i, root.cols) * (root.cell-w + root.gap) + (root.cell-w - 210px) / 2;
             y: 14px + floor(i / root.cols) * (root.row-h + root.gap);
             running: GamesApi.running-key == card.key && GamesApi.running-visible;
+            pad-target: root.grid-selection == i;
             controller-selected: GamesApi.controller-active && root.grid-selection == i;
             controller-pressed: root.controller-pressed && grid-transition.active && root.grid-selection == i;
             settings-pressed: root.settings-pressed && grid-transition.active && root.grid-selection == i;
