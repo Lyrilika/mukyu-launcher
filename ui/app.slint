@@ -170,6 +170,18 @@ component GearButton inherits Rectangle {
 
 enum ControllerPress { page, game-settings, dialog, app-settings, favorite }
 
+component AppContent inherits FocusScope {
+    in property <length> corner-radius;
+
+    Rectangle {
+        background: Theme.bg;
+        border-radius: root.corner-radius;
+        clip: root.corner-radius > 0px;
+        animate background { duration: 300ms; }
+        @children
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Mukyu Launcher";
     icon: Icons.app-icon;
@@ -179,9 +191,12 @@ export component AppWindow inherits Window {
     min-height: 560px + title-bar-height;
     no-frame: !SettingsApi.system-title-bar;
     resize-border-width: self.no-frame ? 5px : 0px;
-    background: Theme.bg;
+    background: corner-radius > 0px ? transparent : Theme.bg;
     default-font-family: "Rubik";
     default-font-size: Theme.base;
+    in property <length> client-corner-radius;
+    private property <length> corner-radius: self.no-frame && !self.full-screen && !self.maximized && !AppApi.window-expanded
+        ? client-corner-radius : 0px;
 
     changed width => {
         Theme.scale = max(0.65, min(1.0, min(self.width / 1280px, content-height / 720px)));
@@ -297,15 +312,11 @@ export component AppWindow inherits Window {
     property <float> page-pos: AppApi.tab;
     animate page-pos { duration: 260ms; easing: Ease.emphasized; }
 
-    keys := FocusScope {
+    keys := AppContent {
+        corner-radius: root.corner-radius;
         key-pressed(e) => {
             if e.text == Key.Escape { AppApi.escape(); return accept; }
             reject
-        }
-
-        Rectangle {
-            background: Theme.bg;
-            animate background { duration: 300ms; }
         }
 
         header := Rectangle {

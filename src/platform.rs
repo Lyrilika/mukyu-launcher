@@ -689,6 +689,75 @@ mod tests {
 }
 
 #[cfg(windows)]
+#[derive(Default)]
+pub struct WindowCorners {
+    window: isize,
+    preference: Option<i32>,
+    region: Option<(i32, i32, i32)>,
+    native_rounding: bool,
+}
+
+#[cfg(windows)]
+impl WindowCorners {
+    pub fn update(
+        &mut self,
+        window: &slint::winit_030::winit::window::Window,
+        custom_frame: bool,
+        expanded: bool,
+        radius: f32,
+    ) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND,
+            DWMWCP_ROUND,
+        };
+        use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn, HRGN};
+
+        let Ok(handle) = window.window_handle() else { return };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+        let id = handle.hwnd.get();
+        let hwnd = HWND(id as *mut _);
+        if id != self.window {
+            *self = Self { window: id, ..Self::default() };
+            window.set_transparent(false);
+        }
+        let preference = if expanded { DWMWCP_DONOTROUND } else if custom_frame { DWMWCP_ROUND } else { DWMWCP_DEFAULT };
+        if self.preference != Some(preference.0) {
+            self.preference = Some(preference.0);
+            self.native_rounding = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    std::ptr::from_ref(&preference).cast(),
+                    std::mem::size_of_val(&preference) as u32,
+                )
+            }.is_ok();
+        }
+
+        let region = (custom_frame && !expanded && !self.native_rounding).then(|| {
+            let size = window.outer_size();
+            let diameter = (2.0 * f64::from(radius) * window.scale_factor()).round() as i32;
+            (size.width as i32, size.height as i32, diameter)
+        });
+        if self.region == region { return; }
+        unsafe {
+            if let Some((width, height, diameter)) = region {
+                let shape = CreateRoundRectRgn(0, 0, width, height, diameter, diameter);
+                if shape.0.is_null() { return; }
+                if SetWindowRgn(hwnd, shape, true) == 0 {
+                    let _ = DeleteObject(shape);
+                    return;
+                }
+            } else if SetWindowRgn(hwnd, HRGN::default(), true) == 0 {
+                return;
+            }
+        }
+        self.region = region;
+    }
+}
+
+#[cfg(windows)]
 pub fn vsync_off_while(window: &slint::Window, condition: fn() -> bool) {
     use windows::core::s;
     use windows::Win32::Graphics::OpenGL::wglGetProcAddress;

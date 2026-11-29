@@ -18,6 +18,7 @@ use crate::{AppApi, AppWindow, DialogApi, DialogButton, SettingsApi, Theme};
 pub const ACCENT: i32 = 0;
 pub const DANGER: i32 = 1;
 pub const NEUTRAL: i32 = 2;
+const WINDOW_CORNER_RADIUS: f32 = 16.0;
 
 type Response = Box<dyn FnOnce(usize)>;
 
@@ -320,12 +321,24 @@ fn setup_app_api(c: &Rc<Ctx>) {
         ctx().app.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
     });
     let app = c.app.as_weak();
+    #[cfg(windows)]
+    let mut corners = crate::platform::WindowCorners::default();
     c.app.window().on_winit_window_event(move |window, event| {
         controller::desktop_input(event);
-        if matches!(event, WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
+        if matches!(event, WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::Focused(_)
+            | WindowEvent::ScaleFactorChanged { .. })
+        {
             if let Some(app) = app.upgrade() {
                 if let Some(expanded) = window.with_winit_window(|native| {
-                    native.fullscreen().is_some() || native.is_maximized()
+                    let expanded = native.fullscreen().is_some() || native.is_maximized();
+                    #[cfg(windows)]
+                    corners.update(
+                        native,
+                        !app.global::<SettingsApi>().get_system_title_bar(),
+                        expanded,
+                        WINDOW_CORNER_RADIUS,
+                    );
+                    expanded
                 }) {
                     app.global::<AppApi>().set_window_expanded(expanded);
                 }
@@ -429,6 +442,17 @@ pub fn run(software_renderer: bool) -> anyhow::Result<()> {
         })
         .select()?;
     let app = AppWindow::new()?;
+    #[cfg(not(windows))]
+    {
+        let opaque_renderer = software_renderer || std::env::var("SLINT_BACKEND").is_ok_and(|backend| {
+            let backend = backend.to_ascii_lowercase();
+            let renderer = backend.strip_prefix("winit-").unwrap_or(&backend);
+            matches!(renderer, "software" | "sw" | "skia-software") || backend.starts_with("linuxkms")
+        });
+        if !opaque_renderer {
+            app.set_client_corner_radius(WINDOW_CORNER_RADIUS);
+        }
+    }
     let settings = ThemeSettings::load();
     let c = Rc::new(Ctx {
         app,
