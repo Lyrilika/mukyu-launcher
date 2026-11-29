@@ -46,11 +46,10 @@ jobs:
     - name: System libraries
       run: |
         sudo apt-get update -qq
-        sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-dev \
+        sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 \
           libfontconfig1-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev \
-          libfuse2 file desktop-file-utils zsync build-essential cmake git flex bison libudev-dev libusb-1.0-0-dev
-    - name: Native tools for ARM
-      if: matrix.arch == 'aarch64'
+          libfuse2 file desktop-file-utils zsync patchelf pkg-config build-essential cmake git flex bison libudev-dev libusb-1.0-0-dev
+    - name: Build native tools
       run: |
         bash scripts/install_thtk.sh --update --yes
         bash scripts/install_pc98_music.sh --force
@@ -95,7 +94,7 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
           apt-get install -y --no-install-recommends ca-certificates curl git file xz-utils zsync \
-            build-essential cmake flex bison pkg-config desktop-file-utils libasound2-dev libxkbcommon-dev \
+            build-essential cmake flex bison patchelf pkg-config desktop-file-utils libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libfontconfig1-dev libwayland-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev \
             libudev-dev libusb-1.0-0-dev
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -130,8 +129,8 @@ jobs:
         done | sudo tee /etc/apt/sources.list.d/armhf.list
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
-          file zsync desktop-file-utils cmake flex bison pkg-config \
-          libasound2-dev:armhf libxkbcommon-dev:armhf libfontconfig1-dev:armhf libwayland-dev:armhf \
+          file zsync desktop-file-utils cmake flex bison patchelf pkg-config \
+          libasound2-dev:armhf libxkbcommon-dev:armhf libxkbcommon-x11-0:armhf libfontconfig1-dev:armhf libwayland-dev:armhf \
           libxcursor-dev:armhf libxrandr-dev:armhf libxi-dev:armhf libgl1-mesa-dev:armhf \
           libudev-dev:armhf libusb-1.0-0-dev:armhf
     - name: Cross-compile AppImage
@@ -193,8 +192,8 @@ jobs:
       run: |
         docker run --rm --platform "$PLATFORM" -v "$PWD:/src" -w /src -e ARCH -e GITHUB_REPOSITORY -e CARGO_TERM_COLOR "$IMAGE" sh -euc '
           command -v cargo >/dev/null || apk add --no-cache rust cargo
-          apk add --no-cache bash curl git file cmake make build-base flex bison pkgconf musl-dev \
-            alsa-lib-dev libxkbcommon-dev fontconfig-dev wayland-dev libxcursor-dev libxrandr-dev libxi-dev mesa-dev \
+          apk add --no-cache bash curl git file cmake make build-base flex bison patchelf pkgconf musl-dev \
+            alsa-lib-dev libxkbcommon-dev libxkbcommon-x11 fontconfig-dev wayland-dev libxcursor-dev libxrandr-dev libxi-dev mesa-dev \
             desktop-file-utils eudev-dev libusb-dev
           git config --global --add safe.directory /src
           bash scripts/install_thtk.sh --update --yes

@@ -42,6 +42,13 @@ PDFium / The PDFium Authors and third-party contributors
   Binary build: https://github.com/bblanchon/pdfium-binaries
   License text: tools/licenses/PDFium-LICENSE.txt (in release builds)
 
+libxkbcommon and libxcb / X.Org and contributors
+  Keyboard libraries bundled in the Linux AppImages, including the XKB
+  extension from libxcb. Local texts: appimage/libxkbcommon-LICENSE and
+  appimage/libxcb-COPYING.
+  Sources: https://github.com/xkbcommon/libxkbcommon
+           https://gitlab.freedesktop.org/xorg/lib/libxcb
+
 Rubik typeface / The Rubik Project Authors
   SIL Open Font License 1.1. License text: tools/licenses/Rubik-OFL.txt
   Source: https://github.com/googlefonts/rubik

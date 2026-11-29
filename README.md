@@ -98,7 +98,9 @@ Get PDFium for your system:
 | i686 musl | `./scripts/fetch_pdfium.sh linux-musl lib x86` |
 
 Then run it with `cargo run --release`, or build an AppImage with
-`bash packaging/appimage/build_appimage.sh`.
+`bash packaging/appimage/build_appimage.sh`. AppImage packaging also needs `patchelf`,
+`pkg-config` (or `pkgconf`), and the X11 keyboard runtime (`libxkbcommon-x11-0` on
+Debian/Ubuntu or `libxkbcommon-x11` on Alpine).
 
 **Windows** needs Rust 1.92+, CMake, and the MSVC build tools.
 

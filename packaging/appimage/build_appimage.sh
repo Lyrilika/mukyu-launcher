@@ -32,6 +32,23 @@ if [ "$LIBC" = musl ]; then
     file -b "$APPDIR/usr/bin/mukyulauncher" | grep -q "ld-musl" || { echo "mukyulauncher was not built against musl"; exit 1; }
 fi
 
+echo "== X11 keyboard libraries"
+XKB_LIBDIR="$(pkg-config --variable=libdir xkbcommon)"
+if [ -z "$XKB_LIBDIR" ]; then
+    echo "Could not locate the target xkbcommon library directory with pkg-config" >&2
+    exit 1
+fi
+for library in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+    library_path="$XKB_LIBDIR/$library"
+    if [ ! -f "$library_path" ] || ! file -Lb "$library_path" | grep -Eq "$ELF_ARCH"; then
+        echo "Missing $ARCH library: $library_path" >&2
+        exit 1
+    fi
+    install -m 644 "$library_path" "$APPDIR/usr/lib/$library"
+done
+patchelf --set-rpath '$ORIGIN' "$APPDIR/usr/lib/libxkbcommon-x11.so.0"
+patchelf --set-rpath '$ORIGIN/../lib' "$APPDIR/usr/bin/mukyulauncher"
+
 echo "== PDFium"
 bash "$ROOT/scripts/fetch_pdfium.sh" "$PDFIUM_PLATFORM" "$APPDIR/usr/lib" "$PDFIUM_ARCH"
 
