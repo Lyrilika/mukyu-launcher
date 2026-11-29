@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
-use super::{ctx, post, Ctx, ACCENT, NEUTRAL};
+use super::{cover_art, ctx, post, Ctx, ACCENT, NEUTRAL};
 use crate::filepicker::{self, Picked};
 use crate::games::{self, GameConfig, GameEntry, LaunchError, GAMES};
 use crate::platform::{self, GameProcess};
 use crate::theme::LibraryView;
-use crate::{GameCardData, GameSettingsApi, GamesApi, LibraryMode};
+use crate::{GameCardData, GameSettingsApi, GamesApi, LibraryMode, Theme};
 
 pub struct Running {
     proc: GameProcess,
@@ -106,6 +106,7 @@ pub fn setup(c: &Rc<Ctx>) {
                 .map(|icon| Image::from_rgba8(to_pixels(&icon)))
                 .unwrap_or_default(),
             cover: Image::default(),
+            grid_cover: Image::default(),
             gray: Image::default(),
             loaded: false,
             has_exe: config.get(g.key).map_or(false, GameEntry::exe_exists),
@@ -144,6 +145,7 @@ pub fn setup(c: &Rc<Ctx>) {
     settings.set_managed_runner(games::MANAGED_NAME.into());
     refresh_any_unset(c);
 
+    let rounding = c.app.global::<Theme>().get_game_cover_rounding();
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for _ in 0..4 {
         let next = next.clone();
@@ -152,11 +154,20 @@ pub fn setup(c: &Rc<Ctx>) {
             .spawn(move || loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(g) = GAMES.get(i) else { break };
-                let Some(img) = decode_scaled(&crate::paths::cover_path(g.cover), COVER_PX) else { continue };
-                let (color, gray) = (to_pixels(&img), to_pixels(&grayscale(&img)));
+                let Some(mut img) = decode_scaled(&crate::paths::cover_path(g.cover), COVER_PX) else { continue };
+                let grid = (rounding > 0.0 && img.width() != img.height()).then(|| {
+                    let mut grid = cover_art::crop_to_fit(img.clone(), 186, 184);
+                    cover_art::round_corners(&mut grid, rounding);
+                    grid
+                });
+                cover_art::round_corners(&mut img, rounding);
+                let gray = to_pixels(&grayscale(grid.as_ref().unwrap_or(&img)));
+                let color = to_pixels(&img);
+                let grid = grid.as_ref().map(to_pixels);
                 post(move |c| {
                     super::update_row(&cards(c), i, |row| {
                         row.cover = Image::from_rgba8(color);
+                        row.grid_cover = grid.map(Image::from_rgba8).unwrap_or_default();
                         row.gray = Image::from_rgba8(gray);
                         row.loaded = true;
                     });

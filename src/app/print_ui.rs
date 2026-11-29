@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use slint::{ComponentHandle, Image, ModelRc, VecModel};
 
-use super::{ctx, post, Ctx, DANGER, NEUTRAL};
+use super::{cover_art, ctx, post, Ctx, DANGER, NEUTRAL};
 use crate::printworks::{self as pw, DownloadError, PRINTWORKS};
-use crate::{DownloadApi, PrintApi, PrintWorkData};
+use crate::{DownloadApi, PrintApi, PrintWorkData, Theme};
 
 #[derive(Default)]
 pub struct PrintState {
@@ -52,13 +52,19 @@ pub fn setup(c: &Rc<Ctx>) {
     let api = c.app.global::<PrintApi>();
     api.set_items(model);
 
+    let software_rendering = c.app.global::<Theme>().get_software_rendering();
     std::thread::Builder::new()
         .name("pw-thumbs".into())
-        .spawn(|| {
+        .spawn(move || {
             for (i, w) in PRINTWORKS.iter().enumerate() {
                 let Ok(img) = image::open(pw::thumb_path(w.cover)) else { continue };
                 let img = if img.width() > 360 || img.height() > 500 { img.resize(360, 500, image::imageops::FilterType::Triangle) } else { img };
-                let pixels = super::games_ui::to_pixels(&img.to_rgba8());
+                let mut rgba = img.into_rgba8();
+                if software_rendering {
+                    rgba = cover_art::crop_to_fit(rgba, 220, 300);
+                    cover_art::round_corners(&mut rgba, 10.0 / 220.0);
+                }
+                let pixels = super::games_ui::to_pixels(&rgba);
                 post(move |c| super::update_row(&items(c), i, |r| {
                     r.cover = Image::from_rgba8(pixels);
                     r.loaded = true;

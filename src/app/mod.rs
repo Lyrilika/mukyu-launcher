@@ -1,4 +1,5 @@
 mod controller;
+mod cover_art;
 
 pub mod games_ui;
 pub mod music_ui;
@@ -442,16 +443,13 @@ pub fn run(software_renderer: bool) -> anyhow::Result<()> {
         })
         .select()?;
     let app = AppWindow::new()?;
+    let backend = std::env::var("SLINT_BACKEND").unwrap_or_default().to_ascii_lowercase();
+    let renderer = backend.strip_prefix("winit-").unwrap_or(&backend);
+    let software_renderer = software_renderer || matches!(renderer, "software" | "sw" | "skia-software");
+    app.global::<Theme>().set_software_rendering(software_renderer);
     #[cfg(not(windows))]
-    {
-        let opaque_renderer = software_renderer || std::env::var("SLINT_BACKEND").is_ok_and(|backend| {
-            let backend = backend.to_ascii_lowercase();
-            let renderer = backend.strip_prefix("winit-").unwrap_or(&backend);
-            matches!(renderer, "software" | "sw" | "skia-software") || backend.starts_with("linuxkms")
-        });
-        if !opaque_renderer {
-            app.set_client_corner_radius(WINDOW_CORNER_RADIUS);
-        }
+    if !software_renderer && !backend.starts_with("linuxkms") {
+        app.set_client_corner_radius(WINDOW_CORNER_RADIUS);
     }
     let settings = ThemeSettings::load();
     let c = Rc::new(Ctx {

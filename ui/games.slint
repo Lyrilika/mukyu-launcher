@@ -8,6 +8,7 @@ export struct GameCardData {
     title: string,
     icon: image,
     cover: image,
+    grid-cover: image,
     gray: image,
     loaded: bool,
     has-exe: bool,
@@ -199,7 +200,7 @@ export component GameCard inherits Rectangle {
                 y: 11px;
                 width: 186px;
                 height: 184px;
-                border-radius: 12px;
+                border-radius: cover.border-radius;
                 drop-shadow-blur: 12px;
                 drop-shadow-offset-y: 4px;
                 drop-shadow-color: #0000004d;
@@ -210,12 +211,12 @@ export component GameCard inherits Rectangle {
                 y: 11px;
                 width: 186px;
                 height: 184px;
-                border-radius: 12px;
+                border-radius: Theme.software-rendering ? self.height * Theme.game-cover-rounding : 12px;
                 clip: true;
                 Image {
                     width: parent.width;
                     height: parent.height;
-                    source: data.cover;
+                    source: data.grid-cover.width > 0 ? data.grid-cover : data.cover;
                     image-fit: ImageFit.cover;
                     opacity: data.loaded ? 1 : 0;
                     transform-scale: root.hot ? 1.06 : 1;
@@ -1298,7 +1299,7 @@ component LibraryDetails inherits Rectangle {
             width: max(0px, min(680px, space-width, space-height * aspect));
             height: self.width / aspect;
             visible: self.width > 0px;
-            border-radius: 20px;
+            border-radius: Theme.software-rendering ? min(self.width, self.height) * Theme.game-cover-rounding : 20px;
             background: Theme.surface-alt;
             drop-shadow-blur: 28px;
             drop-shadow-offset-y: 8px;
@@ -1570,7 +1571,7 @@ component CarouselCover inherits Rectangle {
         y: pointer.pressed ? 0px : pointer.has-hover ? -3px : 0px;
         width: parent.width;
         height: parent.height;
-        border-radius: clamp(self.width * 0.047, 9px, 21px);
+        border-radius: Theme.software-rendering ? self.width * Theme.game-cover-rounding : clamp(self.width * 0.047, 9px, 21px);
         background: Theme.surface-high;
         clip: true;
         transform-scale: pointer.pressed ? 0.975 : 1;
@@ -1758,7 +1759,7 @@ component GameLibraryCarousel inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: root.cover-size + 8px;
             height: self.width;
-            border-radius: clamp(root.cover-size * 0.047, 9px, 21px) + 4px;
+            border-radius: (Theme.software-rendering ? root.cover-size * Theme.game-cover-rounding : clamp(root.cover-size * 0.047, 9px, 21px)) + 4px;
             border-width: 1px;
             border-color: Theme.alpha(Theme.accent, 0.46);
             opacity: clamp(1 - root.distance-to-center, 0, 1);

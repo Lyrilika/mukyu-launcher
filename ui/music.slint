@@ -1003,19 +1003,20 @@ export component MusicPage inherits Rectangle {
             height: parent.art-size;
             art-swap := Replay { gen: MusicApi.art-gen; length: 560ms; }
             wrap := Rectangle {
+                private property <length> art-radius: Theme.software-rendering ? self.width * Theme.music-cover-rounding : 34px;
                 transform-scale: (MusicApi.playing ? 1 : 0.92) * (0.93 + 0.07 * art-swap.t);
                 transform-origin: { x: self.width / 2, y: self.height / 2 };
                 opacity: art-swap.t;
                 animate transform-scale { duration: 560ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.15); }
                 Rectangle {
-                    border-radius: 34px;
+                    border-radius: wrap.art-radius;
                     background: Theme.mu-primary-container;
                     drop-shadow-blur: MusicApi.playing ? 64px : 56px;
                     drop-shadow-color: Theme.alpha(Theme.mu-primary, MusicApi.playing ? 0.45 : 0.34);
                     animate drop-shadow-blur, drop-shadow-color, background { duration: 500ms; }
                 }
                 Rectangle {
-                    border-radius: 34px;
+                    border-radius: wrap.art-radius;
                     clip: true;
                     if MusicApi.has-art: Image {
                         width: parent.width;
