@@ -19,7 +19,7 @@ use crate::{AppApi, AppWindow, DialogApi, DialogButton, SettingsApi, Theme};
 pub const ACCENT: i32 = 0;
 pub const DANGER: i32 = 1;
 pub const NEUTRAL: i32 = 2;
-const WINDOW_CORNER_RADIUS: f32 = 16.0;
+const WINDOW_CORNER_RADIUS: f32 = 22.0;
 
 type Response = Box<dyn FnOnce(usize)>;
 
