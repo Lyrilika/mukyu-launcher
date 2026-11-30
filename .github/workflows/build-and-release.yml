@@ -59,6 +59,15 @@ jobs:
       env:
         ARCH: ${{ matrix.arch }}
       run: bash packaging/appimage/build_appimage.sh
+    - name: Verify AppImage offline
+      timeout-minutes: 10
+      env:
+        ARCH: ${{ matrix.arch }}
+      run: |
+        docker build -t mukyu-appimage-smoke -f packaging/appimage/smoke.Dockerfile packaging/appimage
+        docker run --rm --network none \
+          --mount "type=bind,src=$PWD/dist/Mukyu_Launcher-$ARCH.AppImage,dst=/Mukyu_Launcher.AppImage,readonly" \
+          mukyu-appimage-smoke /Mukyu_Launcher.AppImage
     - name: Report size
       env:
         ARCH: ${{ matrix.arch }}

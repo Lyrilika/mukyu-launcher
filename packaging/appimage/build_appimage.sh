@@ -79,7 +79,10 @@ for tool in tools/thtk/bin/thdat tools/pc98/bin/pmd_render tools/pc98/bin/mdt_re
 done
 
 install -m 755 "$ROOT/packaging/appimage/AppRun" "$APPDIR/AppRun"
-install -m 644 "$ROOT/packaging/appimage/mukyulauncher.desktop" "$APPDIR/mukyulauncher.desktop"
+install -D -m 644 "$ROOT/packaging/appimage/mukyulauncher.desktop" "$APPDIR/usr/share/applications/mukyulauncher.desktop"
+ln -sf usr/share/applications/mukyulauncher.desktop "$APPDIR/mukyulauncher.desktop"
+METAINFO="io.github.lyrilika.mukyu_launcher.metainfo.xml"
+install -D -m 644 "$ROOT/packaging/appimage/$METAINFO" "$APPDIR/usr/share/metainfo/$METAINFO"
 install -m 644 "$ROOT/assets/icons/hicolor/scalable/apps/mukyulauncher.png" "$APPDIR/mukyulauncher.png"
 ln -sf mukyulauncher.png "$APPDIR/.DirIcon"
 
