@@ -20,6 +20,7 @@ use crate::{AppApi, MenuItem, MusicApi, Theme, TrackRow};
 const COVER_PX: u32 = 800;
 const METADATA_INTERVAL: Duration = Duration::from_secs(10);
 const RECONNECT_MS: u64 = 2500;
+const AUDIO_IDLE_CLOSE: Duration = Duration::from_secs(60);
 const PREPARED_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const TRACK_PREFIX: &str = "/com/github/Lyrilika/MukyuLauncher/track/";
 
@@ -33,6 +34,7 @@ pub struct MusicState {
     engine: Option<Result<Engine, String>>,
     pending_engine: Option<std::sync::mpsc::Receiver<Result<Engine, String>>>,
     playback: Option<Playback>,
+    audio_idle_since: Option<Instant>,
     mode: Mode,
     playing: bool,
     volume: f64,
@@ -82,6 +84,7 @@ impl MusicState {
             engine: None,
             pending_engine: None,
             playback: None,
+            audio_idle_since: None,
             mode: Mode::Game,
             playing: false,
             volume: titles::load_volume(),
@@ -1379,8 +1382,24 @@ fn set_repeat(c: &Rc<Ctx>, mode: u8) {
 }
 
 
+fn close_idle_audio(c: &Rc<Ctx>) {
+    let visible = page_visible(c);
+    let mut m = c.music.borrow_mut();
+    let idle = matches!(m.engine, Some(Ok(_))) && m.playback.is_none() && !m.playing && m.preparing.is_none() && m.reconnect_timer.is_none() && !visible;
+    if !idle {
+        m.audio_idle_since = None;
+        return;
+    }
+    let since = *m.audio_idle_since.get_or_insert_with(Instant::now);
+    if since.elapsed() >= AUDIO_IDLE_CLOSE {
+        m.audio_idle_since = None;
+        m.engine = None;
+    }
+}
+
 fn tick(c: &Rc<Ctx>) {
     poll_engine(c);
+    close_idle_audio(c);
     let (mode, playing) = {
         let m = c.music.borrow();
         (m.mode, m.playing)

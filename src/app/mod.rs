@@ -632,6 +632,37 @@ fn debug_hooks() {
                     m.set_mode(v.parse().unwrap_or(1));
                     m.invoke_mode_changed(m.get_mode());
                 }
+                "hover" => {
+                    let (x, y) = v.split_once('/').unwrap_or(("0", "0"));
+                    let x: f32 = x.parse().unwrap_or(0.0);
+                    let y: f32 = y.parse().unwrap_or(0.0);
+                    after(3000, move || {
+                        let c = ctx();
+                        for position in [slint::LogicalPosition::new(x - 1.0, y - 1.0), slint::LogicalPosition::new(x, y)] {
+                            c.app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+                        }
+                    });
+                }
+                "running" => {
+                    let g = c.app.global::<crate::GamesApi>();
+                    g.set_running_key(v.into());
+                    g.set_running_title("Touhou".into());
+                    g.set_running_time("0:42".into());
+                    g.set_running_visible(true);
+                }
+                "library" => {
+                    let mode = match v {
+                        "split" => crate::LibraryMode::Split,
+                        "carousel" => crate::LibraryMode::Carousel,
+                        _ => crate::LibraryMode::Grid,
+                    };
+                    after(3000, move || {
+                        let c = ctx();
+                        let g = c.app.global::<crate::GamesApi>();
+                        g.set_initial_library_mode(mode);
+                        g.invoke_library_mode_changed(mode);
+                    });
+                }
                 _ => {}
             }
         }
