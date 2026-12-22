@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use super::{cover_art, ctx, post, Ctx, ACCENT, NEUTRAL};
 use crate::filepicker::{self, Picked};
@@ -51,7 +51,19 @@ fn picker_directory_file() -> PathBuf {
 
 const COVER_PX: u32 = 350;
 
-pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
+pub enum Pixels {
+    Rgb(SharedPixelBuffer<Rgb8Pixel>),
+    Rgba(SharedPixelBuffer<Rgba8Pixel>),
+}
+
+impl Pixels {
+    pub fn into_image(self) -> Image {
+        match self {
+            Pixels::Rgb(pixels) => Image::from_rgb8(pixels),
+            Pixels::Rgba(pixels) => Image::from_rgba8(pixels),
+        }
+    }
+}
 
 pub fn decode_scaled(path: &Path, max_short: u32) -> Option<image::RgbaImage> {
     let img = image::open(path).ok()?;
@@ -66,18 +78,63 @@ pub fn decode_scaled(path: &Path, max_short: u32) -> Option<image::RgbaImage> {
 }
 
 pub fn to_pixels(img: &image::RgbaImage) -> Pixels {
-    SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height())
+    let (width, height) = img.dimensions();
+    if img.pixels().all(|p| p.0[3] == u8::MAX) {
+        let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
+        for (dst, src) in pixels.make_mut_bytes().chunks_exact_mut(3).zip(img.as_raw().chunks_exact(4)) {
+            dst.copy_from_slice(&src[..3]);
+        }
+        Pixels::Rgb(pixels)
+    } else {
+        Pixels::Rgba(SharedPixelBuffer::clone_from_slice(img.as_raw(), width, height))
+    }
 }
 
-fn grayscale(img: &image::RgbaImage) -> image::RgbaImage {
-    let mut out = img.clone();
-    for p in out.pixels_mut() {
-        let [r, g, b, a] = p.0;
+fn grayscale(bytes: &mut [u8], channels: usize) {
+    for p in bytes.chunks_exact_mut(channels) {
+        let (r, g, b) = (p[0], p[1], p[2]);
         let l = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
         let m = |c: u8| ((c as f32 * 0.15 + l * 0.85) * 0.8).round().clamp(0.0, 255.0) as u8;
-        p.0 = [m(r), m(g), m(b), a];
+        p[0] = m(r);
+        p[1] = m(g);
+        p[2] = m(b);
     }
-    out
+}
+
+fn gray_of(color: &Image) -> Image {
+    if let Some(mut pixels) = color.to_rgb8() {
+        grayscale(pixels.make_mut_bytes(), 3);
+        Image::from_rgb8(pixels)
+    } else if let Some(mut pixels) = color.to_rgba8() {
+        grayscale(pixels.make_mut_bytes(), 4);
+        Image::from_rgba8(pixels)
+    } else {
+        Image::default()
+    }
+}
+
+fn gray_source(row: &GameCardData) -> &Image {
+    if row.grid_cover.size().width > 0 { &row.grid_cover } else { &row.cover }
+}
+
+fn grid_shown(c: &Ctx) -> bool {
+    matches!(c.theme.borrow().library_view, LibraryView::Grid)
+}
+
+fn ensure_gray(c: &Ctx, row: &mut GameCardData) {
+    if !row.has_exe && row.loaded && row.gray.size().width == 0 && grid_shown(c) {
+        row.gray = gray_of(gray_source(row));
+    }
+}
+
+fn fill_grays(c: &Ctx) {
+    let m = cards(c);
+    for i in 0..m.row_count() {
+        let Some(row) = m.row_data(i) else { continue };
+        if !row.has_exe && row.loaded && row.gray.size().width == 0 {
+            super::update_row(&m, i, |row| ensure_gray(c, row));
+        }
+    }
 }
 
 fn refresh_any_unset(c: &Ctx) {
@@ -103,7 +160,7 @@ pub fn setup(c: &Rc<Ctx>) {
             key: g.key.into(),
             title: g.title.into(),
             icon: decode_scaled(&icon_dir.join(format!("{}.png", g.key)), 32)
-                .map(|icon| Image::from_rgba8(to_pixels(&icon)))
+                .map(|icon| to_pixels(&icon).into_image())
                 .unwrap_or_default(),
             cover: Image::default(),
             grid_cover: Image::default(),
@@ -112,6 +169,8 @@ pub fn setup(c: &Rc<Ctx>) {
             has_exe: config.get(g.key).map_or(false, GameEntry::exe_exists),
         })
         .collect();
+    let grid = matches!(c.theme.borrow().library_view, LibraryView::Grid);
+    let unset: Arc<Vec<bool>> = Arc::new(data.iter().map(|row| grid && !row.has_exe).collect());
     let model = ModelRc::new(VecModel::from(data));
     {
         let mut g = c.games.borrow_mut();
@@ -127,13 +186,16 @@ pub fn setup(c: &Rc<Ctx>) {
     });
     api.on_library_mode_changed(|mode| {
         let c = ctx();
-        let mut settings = c.theme.borrow_mut();
-        settings.library_view = match mode {
-            LibraryMode::Grid => LibraryView::Grid,
-            LibraryMode::Split => LibraryView::Split,
-            LibraryMode::Carousel => LibraryView::Carousel,
-        };
-        settings.save();
+        {
+            let mut settings = c.theme.borrow_mut();
+            settings.library_view = match mode {
+                LibraryMode::Grid => LibraryView::Grid,
+                LibraryMode::Split => LibraryView::Split,
+                LibraryMode::Carousel => LibraryView::Carousel,
+            };
+            settings.save();
+        }
+        fill_grays(&c);
     });
     api.set_cards(model);
     let settings = c.app.global::<GameSettingsApi>();
@@ -149,6 +211,7 @@ pub fn setup(c: &Rc<Ctx>) {
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for _ in 0..4 {
         let next = next.clone();
+        let unset = unset.clone();
         std::thread::Builder::new()
             .name("cover-loader".into())
             .spawn(move || loop {
@@ -161,15 +224,21 @@ pub fn setup(c: &Rc<Ctx>) {
                     grid
                 });
                 cover_art::round_corners(&mut img, rounding);
-                let gray = to_pixels(&grayscale(grid.as_ref().unwrap_or(&img)));
+                let gray = unset[i].then(|| {
+                    let mut gray = grid.as_ref().unwrap_or(&img).clone();
+                    grayscale(&mut gray, 4);
+                    to_pixels(&gray)
+                });
                 let color = to_pixels(&img);
                 let grid = grid.as_ref().map(to_pixels);
+                drop(img);
                 post(move |c| {
                     super::update_row(&cards(c), i, |row| {
-                        row.cover = Image::from_rgba8(color);
-                        row.grid_cover = grid.map(Image::from_rgba8).unwrap_or_default();
-                        row.gray = Image::from_rgba8(gray);
+                        row.cover = color.into_image();
+                        row.grid_cover = grid.map(Pixels::into_image).unwrap_or_default();
+                        row.gray = gray.map(Pixels::into_image).unwrap_or_default();
                         row.loaded = true;
+                        ensure_gray(c, row);
                     });
                 });
             })
@@ -222,7 +291,10 @@ pub fn setup(c: &Rc<Ctx>) {
             }
             games::save_config(&g.config);
         }
-        super::update_row(&cards(&c), i as usize, |r| r.has_exe = false);
+        super::update_row(&cards(&c), i as usize, |r| {
+            r.has_exe = false;
+            ensure_gray(&c, r);
+        });
         refresh_any_unset(&c);
         let settings = c.app.global::<GameSettingsApi>();
         settings.set_exe_set(false);

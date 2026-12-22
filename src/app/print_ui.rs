@@ -66,7 +66,7 @@ pub fn setup(c: &Rc<Ctx>) {
                 }
                 let pixels = super::games_ui::to_pixels(&rgba);
                 post(move |c| super::update_row(&items(c), i, |r| {
-                    r.cover = Image::from_rgba8(pixels);
+                    r.cover = pixels.into_image();
                     r.loaded = true;
                 }));
             }

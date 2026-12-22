@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rand::seq::SliceRandom;
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Image};
 
 use super::{cover_art, ctx, games_ui, model, post, Ctx};
 use crate::media::{self, Backend, MediaCommand, MediaState};
@@ -366,7 +366,7 @@ pub fn refresh_palette(c: &Ctx) {
     t.set_mu_track(color(p.track));
 }
 
-fn prepare_art(img: image::DynamicImage, rounding: f32) -> (SharedPixelBuffer<Rgba8Pixel>, Rgb) {
+fn prepare_art(img: image::DynamicImage, rounding: f32) -> (games_ui::Pixels, Rgb) {
     let (w, h) = (img.width(), img.height());
     let side = w.min(h);
     let mut sq = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
@@ -380,14 +380,14 @@ fn prepare_art(img: image::DynamicImage, rounding: f32) -> (SharedPixelBuffer<Rg
     (games_ui::to_pixels(&rgba), rgb)
 }
 
-fn apply_art(c: &Rc<Ctx>, gen: u64, pixels: Option<SharedPixelBuffer<Rgba8Pixel>>, rgb: Option<Rgb>) {
+fn apply_art(c: &Rc<Ctx>, gen: u64, pixels: Option<games_ui::Pixels>, rgb: Option<Rgb>) {
     if c.music.borrow().art_gen != gen {
         return;
     }
     let a = api(c);
     match pixels {
         Some(p) => {
-            a.set_art(Image::from_rgba8(p));
+            a.set_art(p.into_image());
             a.set_has_art(true);
         }
         None => {

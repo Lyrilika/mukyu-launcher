@@ -89,6 +89,7 @@ component SettingsCog inherits Rectangle {
         : always-visible ? Theme.alpha(Theme.fg, root.down ? 0.15 : root.hot ? 0.11 : 0.06)
         : root.hot ? #000000b8 : #00000080;
     opacity: shown ? 1 : 0;
+    visible: self.opacity > 0;
     transform-scale: !shown ? 0.5 : root.down ? 0.86 : root.hot ? 1.1 : 1.0;
     transform-origin: { x: self.width / 2, y: self.height / 2 };
     animate opacity { duration: 180ms; easing: ease; }
@@ -245,6 +246,7 @@ export component GameCard inherits Rectangle {
                 border-radius: 8px;
                 background: #00000099;
                 opacity: root.running ? 1 : 0;
+                visible: self.opacity > 0;
                 transform-scale: root.running ? 1 : 0.8;
                 transform-origin: { x: 0, y: 0 };
                 animate opacity { duration: 300ms; }
