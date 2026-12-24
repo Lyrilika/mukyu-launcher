@@ -17,6 +17,8 @@ extern crate std;
 
 #[allow(unsafe_code, missing_docs)]
 mod canvas;
+#[allow(unsafe_code)]
+mod workers;
 mod draw_functions;
 mod fixed;
 mod fonts;
@@ -25,7 +27,7 @@ mod minimal_software_window;
 mod path;
 mod scene;
 
-use self::canvas::{Canvas, FRect, IRect, Map, Paint, Shape};
+use self::canvas::{FRect, IRect, Map, Paint, Shape};
 use self::fonts::GlyphRenderer;
 pub use self::minimal_software_window::MinimalSoftwareWindow;
 use self::scene::*;
@@ -453,7 +455,8 @@ pub struct SoftwareRenderer {
     maybe_window_adapter: RefCell<Option<Weak<dyn i_slint_core::window::WindowAdapter>>>,
     rotation: Cell<RenderingRotation>,
     rendering_metrics_collector: Option<Rc<RenderingMetricsCollector>>,
-    scratch: RefCell<canvas::Scratch>,
+    recording: Rc<RefCell<canvas::Recording>>,
+    idle: i_slint_core::timers::Timer,
     svg_cache: RefCell<SvgCache>,
     #[cfg(feature = "systemfonts")]
     text_layout_cache: sharedparley::TextLayoutCache,
@@ -468,7 +471,8 @@ impl Default for SoftwareRenderer {
             rotation: Default::default(),
             rendering_metrics_collector: RenderingMetricsCollector::new("software"),
             repaint_buffer_type: Default::default(),
-            scratch: Default::default(),
+            recording: Default::default(),
+            idle: Default::default(),
             svg_cache: Default::default(),
             #[cfg(feature = "systemfonts")]
             text_layout_cache: Default::default(),
@@ -624,7 +628,7 @@ impl SoftwareRenderer {
                 dirty_range_cache: Vec::new(),
                 dirty_region: Default::default(),
                 scale_factor: factor,
-                scratch: self.scratch.take(),
+                recording: self.recording.take(),
             },
             rotation,
             Some(&self.svg_cache),
@@ -681,9 +685,12 @@ impl SoftwareRenderer {
                 drop(i);
 
                 renderer.actual_renderer.processor.dirty_region = dirty_region.clone();
-                renderer.actual_renderer.processor.scratch.rects =
-                    canvas::disjoint_rects(&dirty_region);
-                if !renderer
+                let accelerated = renderer.actual_renderer.processor.canvas().is_some();
+                if accelerated {
+                    let recording = &mut renderer.actual_renderer.processor.recording;
+                    recording.start_frame(canvas::disjoint_rects(&dirty_region));
+                    recording.clear(canvas::premultiply(background.color()));
+                } else if !renderer
                     .actual_renderer
                     .processor
                     .buffer
@@ -719,13 +726,26 @@ impl SoftwareRenderer {
                 }
 
                 self.measure_frame_rendered(&mut renderer);
+                renderer.actual_renderer.processor.flush();
 
                 dirty_region
             })
             .unwrap_or_default();
-        let mut scratch = renderer.into_inner().processor.scratch;
-        scratch.finish_frame();
-        self.scratch.replace(scratch);
+        let mut recording = renderer.into_inner().processor.recording;
+        recording.finish_frame();
+        if recording.holds_backdrop() {
+            let recording = Rc::downgrade(&self.recording);
+            self.idle.start(
+                i_slint_core::timers::TimerMode::SingleShot,
+                core::time::Duration::from_millis(300),
+                move || {
+                    if let Some(recording) = recording.upgrade() {
+                        recording.borrow_mut().forget_backdrop();
+                    }
+                },
+            );
+        }
+        self.recording.replace(recording);
         region
     }
 
@@ -1609,7 +1629,7 @@ fn prepare_scene(
 }
 
 trait ProcessScene {
-    fn canvas(&mut self) -> Option<Canvas<'_>> {
+    fn canvas(&mut self) -> Option<&mut canvas::Recording> {
         None
     }
     fn process_scene_texture(&mut self, geometry: PhysicalRect, texture: SceneTexture<'static>);
@@ -1874,15 +1894,22 @@ struct RenderToBuffer<'a, TargetPixelBuffer> {
     dirty_range_cache: Vec<core::ops::Range<i16>>,
     dirty_region: PhysicalRegion,
     scale_factor: ScaleFactor,
-    scratch: canvas::Scratch,
+    recording: canvas::Recording,
 }
 
 impl<B: target_pixel_buffer::TargetPixelBuffer> RenderToBuffer<'_, B> {
+    fn flush(&mut self) {
+        if let Some((data, stride)) = self.buffer.argb() {
+            self.recording.replay(data, stride);
+        }
+    }
+
     fn foreach_ranges(
         &mut self,
         geometry: &PhysicalRect,
         mut f: impl FnMut(i16, &mut [B::TargetPixel], i16, i16),
     ) {
+        self.flush();
         let mut line = geometry.min_y();
         while let Some(mut next) =
             region_line_ranges(&self.dirty_region, line, &mut self.dirty_range_cache)
@@ -1923,18 +1950,25 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> RenderToBuffer<'_, B> {
     }
 
     #[cfg(feature = "path")]
-    fn path_clips(&self, clip: &PhysicalRect) -> Vec<PhysicalRect> {
-        self.scratch
-            .rects
-            .iter()
-            .filter_map(|r| {
-                PhysicalRect::new(
-                    euclid::point2(r.x0 as i16, r.y0 as i16),
-                    euclid::size2((r.x1 - r.x0) as i16, (r.y1 - r.y0) as i16),
-                )
-                .intersection(clip)
-            })
-            .collect()
+    fn draw_path_mask(
+        &mut self,
+        geometry: &PhysicalRect,
+        clip: &PhysicalRect,
+        mask: Vec<u8>,
+        color: PremultipliedRgbaColor,
+    ) {
+        let rect = |r: &PhysicalRect| {
+            canvas::IRect::new(r.min_x() as _, r.min_y() as _, r.max_x() as _, r.max_y() as _)
+        };
+        self.recording.draw_mask(
+            geometry.origin.x as i32,
+            geometry.origin.y as i32,
+            &mask,
+            geometry.size.width as usize,
+            (geometry.size.width as i32, geometry.size.height as i32),
+            &rect(clip),
+            canvas::pack(color),
+        );
     }
 
     fn process_texture_impl(&mut self, geometry: PhysicalRect, texture: SceneTexture<'_>) {
@@ -1952,9 +1986,8 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> RenderToBuffer<'_, B> {
 }
 
 impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<'_, B> {
-    fn canvas(&mut self) -> Option<Canvas<'_>> {
-        let (data, stride) = self.buffer.argb()?;
-        Some(Canvas { data, stride, scratch: &mut self.scratch })
+    fn canvas(&mut self) -> Option<&mut canvas::Recording> {
+        self.buffer.argb().is_some().then_some(&mut self.recording)
     }
 
     fn process_scene_texture(&mut self, geometry: PhysicalRect, texture: SceneTexture<'static>) {
@@ -2053,9 +2086,11 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         commands: alloc::vec::Vec<path::Command>,
         color: PremultipliedRgbaColor,
     ) {
-        for clip in self.path_clips(&clip_geometry) {
-            path::render_filled_path(&commands, &path_geometry, &clip, color, self.buffer);
+        if self.canvas().is_some() {
+            let mask = path::render_mask(&commands, &path_geometry, zeno::Style::Fill(zeno::Fill::NonZero));
+            return self.draw_path_mask(&path_geometry, &clip_geometry, mask, color);
         }
+        path::render_filled_path(&commands, &path_geometry, &clip_geometry, color, self.buffer);
     }
 
     #[cfg(feature = "path")]
@@ -2070,19 +2105,27 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> ProcessScene for RenderToBuffer<
         stroke_line_join: i_slint_core::items::LineJoin,
         stroke_miter_limit: f32,
     ) {
-        for clip in self.path_clips(&clip_geometry) {
-            path::render_stroked_path(
-                &commands,
-                &path_geometry,
-                &clip,
-                color,
+        if self.canvas().is_some() {
+            let style = path::stroke_style(
                 stroke_width,
                 stroke_line_cap,
                 stroke_line_join,
                 stroke_miter_limit,
-                self.buffer,
             );
+            let mask = path::render_mask(&commands, &path_geometry, style);
+            return self.draw_path_mask(&path_geometry, &clip_geometry, mask, color);
         }
+        path::render_stroked_path(
+            &commands,
+            &path_geometry,
+            &clip_geometry,
+            color,
+            stroke_width,
+            stroke_line_cap,
+            stroke_line_join,
+            stroke_miter_limit,
+            self.buffer,
+        );
     }
 }
 
@@ -2356,12 +2399,10 @@ impl<'a, T: ProcessScene> SceneBuilder<'a, T> {
         )
         .round()
         .cast::<usize>();
-        let (stride, format, bytes) = match &buffer {
-            SharedImageBuffer::RGB8(b) => (3, TexturePixelFormat::Rgb, b.as_bytes()),
-            SharedImageBuffer::RGBA8(b) => (4, TexturePixelFormat::Rgba, b.as_bytes()),
-            SharedImageBuffer::RGBA8Premultiplied(b) => {
-                (4, TexturePixelFormat::RgbaPremultiplied, b.as_bytes())
-            }
+        let (stride, format) = match &buffer {
+            SharedImageBuffer::RGB8(_) => (3, TexturePixelFormat::Rgb),
+            SharedImageBuffer::RGBA8(_) => (4, TexturePixelFormat::Rgba),
+            SharedImageBuffer::RGBA8Premultiplied(_) => (4, TexturePixelFormat::RgbaPremultiplied),
         };
         let row = buffer.width() as usize * stride;
         let (x1, y1) = (
@@ -2371,8 +2412,9 @@ impl<'a, T: ProcessScene> SceneBuilder<'a, T> {
         if source.min.x >= x1 || source.min.y >= y1 {
             return true;
         }
-        let texture = canvas::Texture {
-            data: &bytes[source.min.y * row + source.min.x * stride..],
+        let start = source.min.y * row + source.min.x * stride;
+        let texture = canvas::TextureSource {
+            pixels: canvas::Pixels::Image(buffer, start),
             format,
             stride: row,
             width: x1 - source.min.x,
@@ -2383,8 +2425,8 @@ impl<'a, T: ProcessScene> SceneBuilder<'a, T> {
         let alpha = (self.current_state.alpha * 255. + 0.5) as u32;
         let tint = (colorize.alpha() > 0).then(|| canvas::premultiply(colorize));
         let dst = FRect::new(fit.offset.x, fit.offset.y, size.width, size.height);
-        if let Some(mut canvas) = self.processor.canvas() {
-            canvas.draw_texture(&map, &clip, &dst, &texture, alpha, tint);
+        if let Some(canvas) = self.processor.canvas() {
+            canvas.draw_texture(&map, &clip, &dst, texture, alpha, tint);
         }
         true
     }
@@ -2888,11 +2930,11 @@ impl<T: ProcessScene> i_slint_core::item_rendering::ItemRenderer for SceneBuilde
                 let clip = self.current_state.device_clip;
                 let s = size.cast::<f32>() * self.scale_factor;
                 let local = FRect::new(0., 0., s.width, s.height);
-                if let Some(mut canvas) = self.processor.canvas() {
+                if let Some(canvas) = self.processor.canvas() {
                     if map.is_translation() {
-                        canvas.fill_rect(&map.rect(&local).round(), &clip, &paint);
+                        canvas.fill_rect(&map.rect(&local).round(), &clip, paint);
                     } else {
-                        canvas.fill_shape(&map, &clip, &Shape::new(local, [0.; 4]), &paint, None);
+                        canvas.fill_shape(&map, &clip, &Shape::new(local, [0.; 4]), paint, None);
                     }
                 }
                 return;
@@ -2946,13 +2988,13 @@ impl<T: ProcessScene> i_slint_core::item_rendering::ItemRenderer for SceneBuilde
                 let border = shape(layout.border_rect, layout.border_radius);
                 let width = layout.border_width.get();
                 let ring = (width > 0. && !ring_paint.is_transparent())
-                    .then_some((&border, width, &ring_paint));
+                    .then_some((border, width, ring_paint));
                 if ring.is_none() && fill_paint.is_transparent() {
                     return;
                 }
                 let clip = self.current_state.device_clip;
-                if let Some(mut canvas) = self.processor.canvas() {
-                    canvas.fill_shape(&map, &clip, &fill, &fill_paint, ring);
+                if let Some(canvas) = self.processor.canvas() {
+                    canvas.fill_shape(&map, &clip, &fill, fill_paint, ring);
                 }
                 return;
             }
@@ -3421,7 +3463,7 @@ impl<T: ProcessScene> i_slint_core::item_rendering::ItemRenderer for SceneBuilde
         if bounds.is_empty() {
             return RenderingResult::ContinueRenderingWithoutChildren;
         }
-        if let Some(mut canvas) = self.processor.canvas() {
+        if let Some(canvas) = self.processor.canvas() {
             canvas.begin_opacity(&bounds, combined.min(1.));
             self.current_state.layer = true;
             self.current_state.alpha = 1.;
@@ -3445,7 +3487,7 @@ impl<T: ProcessScene> i_slint_core::item_rendering::ItemRenderer for SceneBuilde
                 self.current_state.clip = LogicalRect::default();
                 return false;
             }
-            if rounded && let Some(mut canvas) = self.processor.canvas() {
+            if rounded && let Some(canvas) = self.processor.canvas() {
                 let r = radius.cast::<f32>();
                 let k = k * map.scale();
                 let radii = [r.top_left, r.top_right, r.bottom_right, r.bottom_left].map(|r| r * k);
@@ -3525,7 +3567,7 @@ impl<T: ProcessScene> i_slint_core::item_rendering::ItemRenderer for SceneBuilde
 
     fn restore_state(&mut self) {
         if self.current_state.layer
-            && let Some(mut canvas) = self.processor.canvas()
+            && let Some(canvas) = self.processor.canvas()
         {
             canvas.end_layer();
         }
@@ -3726,9 +3768,9 @@ impl<T: ProcessScene> sharedparley::GlyphRenderer for SceneBuilder<'_, T> {
                 },
                 [(radius.get() - half).max(0.); 4],
             );
-            let ring = (width > 0.).then_some((&ring, width, &line));
-            if let Some(mut canvas) = self.processor.canvas() {
-                canvas.fill_shape(&map, &clip, &shape, &fill, ring);
+            let ring = (width > 0.).then_some((ring, width, line));
+            if let Some(canvas) = self.processor.canvas() {
+                canvas.fill_shape(&map, &clip, &shape, fill, ring);
             }
             return;
         }
@@ -3835,14 +3877,14 @@ impl<T: ProcessScene> sharedparley::GlyphRenderer for SceneBuilder<'_, T> {
                 }
                 let rise = glyph.y.truncate() as i32 + h;
                 let stride = glyph.pixel_stride as usize;
-                let Some(mut canvas) = self.processor.canvas() else { return };
+                let Some(canvas) = self.processor.canvas() else { return };
                 if translation {
                     let left = whole + glyph.glyph_origin_x as i32;
                     let top = (y + map.ty).round() as i32 - rise;
                     canvas.draw_mask(left, top, &glyph.alpha_map, stride, (w, h), &clip, ink);
                 } else {
-                    let texture = canvas::Texture {
-                        data: &glyph.alpha_map,
+                    let texture = canvas::TextureSource {
+                        pixels: canvas::Pixels::Mask(canvas.store_mask(&glyph.alpha_map)),
                         format: TexturePixelFormat::AlphaMap,
                         stride,
                         width: w as usize,
@@ -3850,7 +3892,7 @@ impl<T: ProcessScene> sharedparley::GlyphRenderer for SceneBuilder<'_, T> {
                     };
                     let dst =
                         FRect::new(x + glyph.glyph_origin_x, y - rise as f32, w as f32, h as f32);
-                    canvas.draw_texture(&map, &clip, &dst, &texture, 255, Some(ink));
+                    canvas.draw_texture(&map, &clip, &dst, texture, 255, Some(ink));
                 }
             }
             return;

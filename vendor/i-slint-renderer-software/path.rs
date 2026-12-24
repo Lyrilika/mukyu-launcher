@@ -88,6 +88,18 @@ pub fn map_path_data(
     commands
 }
 
+pub fn render_mask(commands: &[Command], geometry: &PhysicalRect, style: zeno::Style) -> Vec<u8> {
+    let (width, height) = (geometry.size.width as usize, geometry.size.height as usize);
+    let mut mask = vec![0u8; width * height];
+    if !mask.is_empty() {
+        Mask::new(commands)
+            .size(width as u32, height as u32)
+            .style(style)
+            .render_into(&mut mask, None);
+    }
+    mask
+}
+
 /// Common rendering logic for both filled and stroked paths
 fn render_path_with_style<T: TargetPixel>(
     commands: &[Command],
@@ -206,6 +218,17 @@ pub fn render_stroked_path<T: TargetPixel>(
     stroke_miter_limit: f32,
     buffer: &mut impl crate::target_pixel_buffer::TargetPixelBuffer<TargetPixel = T>,
 ) {
+    let style =
+        stroke_style(stroke_width, stroke_line_cap, stroke_line_join, stroke_miter_limit);
+    render_path_with_style(commands, path_geometry, clip_geometry, color, style, buffer);
+}
+
+pub fn stroke_style(
+    stroke_width: f32,
+    stroke_line_cap: i_slint_core::items::LineCap,
+    stroke_line_join: i_slint_core::items::LineJoin,
+    stroke_miter_limit: f32,
+) -> Style<'static> {
     let mut stroke = Stroke::new(stroke_width);
     stroke
         .cap(match stroke_line_cap {
@@ -219,6 +242,5 @@ pub fn render_stroked_path<T: TargetPixel>(
             i_slint_core::items::LineJoin::Miter | _ => Join::Miter,
         })
         .miter_limit(stroke_miter_limit);
-    let style = Style::Stroke(stroke);
-    render_path_with_style(commands, path_geometry, clip_geometry, color, style, buffer);
+    Style::Stroke(stroke)
 }
