@@ -188,7 +188,7 @@ jobs:
           platform: linux/arm64
         - arch: i686
           runner: ubuntu-22.04
-          image: alpine:latest
+          image: alpine:3.24
           platform: linux/386
     runs-on: ${{ matrix.runner }}
     steps:
