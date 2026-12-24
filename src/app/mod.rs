@@ -326,6 +326,15 @@ fn setup_app_api(c: &Rc<Ctx>) {
     let mut corners = crate::platform::WindowCorners::default();
     c.app.window().on_winit_window_event(move |window, event| {
         controller::desktop_input(event);
+        if matches!(event, WindowEvent::ScaleFactorChanged { .. }) {
+            after(0, || {
+                let c = ctx();
+                if c.app.global::<Theme>().get_software_rendering() {
+                    games_ui::load_covers(&c);
+                    print_ui::scale_changed(&c);
+                }
+            });
+        }
         if matches!(event, WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::Focused(_)
             | WindowEvent::ScaleFactorChanged { .. })
         {
@@ -351,6 +360,8 @@ fn setup_app_api(c: &Rc<Ctx>) {
         let c = ctx();
         if tab == 1 {
             music_ui::on_shown(&c);
+        } else if tab == 2 {
+            print_ui::on_shown(&c);
         }
     });
     a.on_escape(|| {

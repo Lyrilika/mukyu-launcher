@@ -32,7 +32,7 @@ fn main() {
         dev_report(args.iter().any(|a| a == "--decode-test"));
         return;
     }
-    let software = std::env::var_os(SOFTWARE_RENDERER_ENV).is_some();
+    let software = use_software_renderer();
     #[cfg(target_os = "linux")]
     if !software {
         platform::pick_egl_vendor();
@@ -56,6 +56,19 @@ fn main() {
 }
 
 const SOFTWARE_RENDERER_ENV: &str = "MUKYU_SOFTWARE_RENDERER";
+const RENDERER_ENV: &str = "MUKYU_RENDERER";
+
+fn use_software_renderer() -> bool {
+    if std::env::var_os(SOFTWARE_RENDERER_ENV).is_some() {
+        return true;
+    }
+    let is_set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    match std::env::var(RENDERER_ENV).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "software" => true,
+        "opengl" => false,
+        _ => cfg!(windows) && !is_set("SLINT_BACKEND"),
+    }
+}
 
 fn is_graphics_failure(text: &str) -> bool {
     let text = text.to_ascii_lowercase();

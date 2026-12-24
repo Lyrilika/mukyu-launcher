@@ -32,6 +32,8 @@ pub struct GamesState {
     cards: Option<ModelRc<GameCardData>>,
     timers: Vec<slint::Timer>,
     runner_ids: Vec<String>,
+    covers_loaded: bool,
+    grid_scale: f32,
 }
 
 impl GamesState {
@@ -50,6 +52,7 @@ fn picker_directory_file() -> PathBuf {
 }
 
 const COVER_PX: u32 = 350;
+const GRID_COVER: (u32, u32) = (186, 184);
 
 pub enum Pixels {
     Rgb(SharedPixelBuffer<Rgb8Pixel>),
@@ -121,7 +124,14 @@ fn grid_shown(c: &Ctx) -> bool {
     matches!(c.theme.borrow().library_view, LibraryView::Grid)
 }
 
+fn software_rendering(c: &Ctx) -> bool {
+    c.app.global::<Theme>().get_software_rendering()
+}
+
 fn ensure_gray(c: &Ctx, row: &mut GameCardData) {
+    if software_rendering(c) && row.grid_cover.size().width == 0 {
+        return;
+    }
     if !row.has_exe && row.loaded && row.gray.size().width == 0 && grid_shown(c) {
         row.gray = gray_of(gray_source(row));
     }
@@ -134,6 +144,69 @@ fn fill_grays(c: &Ctx) {
         if !row.has_exe && row.loaded && row.gray.size().width == 0 {
             super::update_row(&m, i, |row| ensure_gray(c, row));
         }
+    }
+}
+
+pub fn load_covers(c: &Ctx) {
+    let software = software_rendering(c);
+    let grid_view = grid_shown(c);
+    let scale = c.app.window().scale_factor();
+    let (full, grid) = {
+        let mut g = c.games.borrow_mut();
+        let full = (!software || !grid_view) && !g.covers_loaded;
+        let grid = software && grid_view && scale > g.grid_scale;
+        g.covers_loaded |= full;
+        if grid {
+            g.grid_scale = scale;
+        }
+        (full, grid)
+    };
+    if !full && !grid {
+        return;
+    }
+    let rounding = c.app.global::<Theme>().get_game_cover_rounding();
+    let m = cards(c);
+    let gray: Arc<Vec<bool>> = Arc::new(m.iter().map(|row| grid_view && !row.has_exe).collect());
+    let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for _ in 0..4 {
+        let next = next.clone();
+        let gray = gray.clone();
+        std::thread::Builder::new()
+            .name("cover-loader".into())
+            .spawn(move || loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(g) = GAMES.get(i) else { break };
+                let Some(mut img) = decode_scaled(&crate::paths::cover_path(g.cover), COVER_PX) else { continue };
+                if grid {
+                    img = cover_art::crop_to_fit(img, GRID_COVER.0, GRID_COVER.1);
+                    img = cover_art::shrink_to_scale(img, GRID_COVER.0, GRID_COVER.1, scale);
+                }
+                cover_art::round_corners(&mut img, rounding);
+                let color = to_pixels(&img);
+                let gray = gray[i].then(|| {
+                    grayscale(&mut img, 4);
+                    to_pixels(&img)
+                });
+                drop(img);
+                post(move |c| {
+                    if grid && c.games.borrow().grid_scale != scale {
+                        return;
+                    }
+                    super::update_row(&cards(c), i, |row| {
+                        if grid {
+                            row.grid_cover = color.into_image();
+                        } else {
+                            row.cover = color.into_image();
+                        }
+                        if let Some(gray) = gray {
+                            row.gray = gray.into_image();
+                        }
+                        row.loaded = true;
+                        ensure_gray(c, row);
+                    });
+                });
+            })
+            .ok();
     }
 }
 
@@ -169,8 +242,6 @@ pub fn setup(c: &Rc<Ctx>) {
             has_exe: config.get(g.key).map_or(false, GameEntry::exe_exists),
         })
         .collect();
-    let grid = matches!(c.theme.borrow().library_view, LibraryView::Grid);
-    let unset: Arc<Vec<bool>> = Arc::new(data.iter().map(|row| grid && !row.has_exe).collect());
     let model = ModelRc::new(VecModel::from(data));
     {
         let mut g = c.games.borrow_mut();
@@ -195,6 +266,7 @@ pub fn setup(c: &Rc<Ctx>) {
             };
             settings.save();
         }
+        load_covers(&c);
         fill_grays(&c);
     });
     api.set_cards(model);
@@ -207,42 +279,10 @@ pub fn setup(c: &Rc<Ctx>) {
     settings.set_managed_runner(games::MANAGED_NAME.into());
     refresh_any_unset(c);
 
-    let rounding = c.app.global::<Theme>().get_game_cover_rounding();
-    let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    for _ in 0..4 {
-        let next = next.clone();
-        let unset = unset.clone();
-        std::thread::Builder::new()
-            .name("cover-loader".into())
-            .spawn(move || loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(g) = GAMES.get(i) else { break };
-                let Some(mut img) = decode_scaled(&crate::paths::cover_path(g.cover), COVER_PX) else { continue };
-                let grid = (rounding > 0.0 && img.width() != img.height()).then(|| {
-                    let mut grid = cover_art::crop_to_fit(img.clone(), 186, 184);
-                    cover_art::round_corners(&mut grid, rounding);
-                    grid
-                });
-                cover_art::round_corners(&mut img, rounding);
-                let gray = unset[i].then(|| {
-                    let mut gray = grid.as_ref().unwrap_or(&img).clone();
-                    grayscale(&mut gray, 4);
-                    to_pixels(&gray)
-                });
-                let color = to_pixels(&img);
-                let grid = grid.as_ref().map(to_pixels);
-                drop(img);
-                post(move |c| {
-                    super::update_row(&cards(c), i, |row| {
-                        row.cover = color.into_image();
-                        row.grid_cover = grid.map(Pixels::into_image).unwrap_or_default();
-                        row.gray = gray.map(Pixels::into_image).unwrap_or_default();
-                        row.loaded = true;
-                        ensure_gray(c, row);
-                    });
-                });
-            })
-            .ok();
+    if software_rendering(c) {
+        super::after(0, || load_covers(&ctx()));
+    } else {
+        load_covers(c);
     }
 
     api.on_card_clicked(|i| {

@@ -19,6 +19,15 @@ pub fn crop_to_fit(image: RgbaImage, target_width: u32, target_height: u32) -> R
     .to_image()
 }
 
+pub fn shrink_to_scale(image: RgbaImage, logical_width: u32, logical_height: u32, scale: f32) -> RgbaImage {
+    let pixels = |logical: u32| ((logical as f32 * scale).ceil() as u32).max(1);
+    let (width, height) = (pixels(logical_width), pixels(logical_height));
+    if width >= image.width() || height >= image.height() {
+        return image;
+    }
+    image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle)
+}
+
 pub fn round_corners(image: &mut RgbaImage, ratio: f32) {
     let (width, height) = image.dimensions();
     let radius = width.min(height) as f32 * ratio;
