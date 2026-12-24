@@ -19,6 +19,15 @@ pub enum LibraryView {
     Grid,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Renderer {
+    Opengl,
+    #[default]
+    #[serde(other)]
+    Software,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ThemeSettings {
     #[serde(default = "default_mode")]
@@ -31,6 +40,8 @@ pub struct ThemeSettings {
     pub library_view: LibraryView,
     #[serde(default)]
     pub hide_library_view_button: bool,
+    #[serde(default)]
+    pub renderer: Renderer,
     #[serde(default = "default_controller_ui")]
     pub controller_ui: i32,
     #[serde(default)]
@@ -55,6 +66,7 @@ impl Default for ThemeSettings {
             system_title_bar: false,
             library_view: LibraryView::default(),
             hide_library_view_button: false,
+            renderer: Renderer::default(),
             controller_ui: default_controller_ui(),
             controller_layout: 0,
         }
@@ -312,6 +324,16 @@ pub fn dominant_rgb(pixels: &[u8], channels: usize) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_defaults_to_software() {
+        let renderer = |json: &str| serde_json::from_str::<ThemeSettings>(json).unwrap().renderer;
+        assert_eq!(renderer("{}"), Renderer::Software);
+        assert_eq!(renderer(r#"{"renderer":"vulkan"}"#), Renderer::Software);
+        assert_eq!(renderer(r#"{"renderer":"opengl"}"#), Renderer::Opengl);
+        let saved = serde_json::to_string(&ThemeSettings { renderer: Renderer::Opengl, ..Default::default() }).unwrap();
+        assert_eq!(renderer(&saved), Renderer::Opengl);
+    }
 
     #[test]
     fn hls_roundtrip() {

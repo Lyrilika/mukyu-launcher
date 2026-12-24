@@ -56,7 +56,6 @@ fn load_thumbs(c: &Ctx) {
                 if software_rendering {
                     rgba = cover_art::crop_to_fit(rgba, 220, 300);
                     rgba = cover_art::shrink_to_scale(rgba, 220, 300, scale);
-                    cover_art::round_corners(&mut rgba, 10.0 / 220.0);
                 }
                 let pixels = super::games_ui::to_pixels(&rgba);
                 post(move |c| {

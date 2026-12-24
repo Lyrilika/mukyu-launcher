@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rand::seq::SliceRandom;
 use slint::{ComponentHandle, Image};
 
-use super::{cover_art, ctx, games_ui, model, post, Ctx};
+use super::{ctx, games_ui, model, post, Ctx};
 use crate::media::{self, Backend, MediaCommand, MediaState};
 use crate::music::bgm::{self, AssignedGame};
 use crate::music::engine::{Engine, Input, Playback, State};
@@ -15,7 +15,7 @@ use crate::music::radio::{self, NowPlaying};
 use crate::music::{pc98, titles, GameTrack, Source};
 use crate::theme::{self, Rgb};
 use crate::util::fmt_time;
-use crate::{AppApi, MenuItem, MusicApi, Theme, TrackRow};
+use crate::{AppApi, MenuItem, MusicApi, TrackRow};
 
 const COVER_PX: u32 = 800;
 const METADATA_INTERVAL: Duration = Duration::from_secs(10);
@@ -369,7 +369,7 @@ pub fn refresh_palette(c: &Ctx) {
     t.set_mu_track(color(p.track));
 }
 
-fn prepare_art(img: image::DynamicImage, rounding: f32) -> (games_ui::Pixels, Rgb) {
+fn prepare_art(img: image::DynamicImage) -> (games_ui::Pixels, Rgb) {
     let (w, h) = (img.width(), img.height());
     let side = w.min(h);
     let mut sq = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
@@ -378,8 +378,7 @@ fn prepare_art(img: image::DynamicImage, rounding: f32) -> (games_ui::Pixels, Rg
     }
     let tiny = sq.resize_exact(32, 32, image::imageops::FilterType::Triangle).to_rgb8();
     let rgb = theme::dominant_rgb(tiny.as_raw(), 3);
-    let mut rgba = sq.into_rgba8();
-    cover_art::round_corners(&mut rgba, rounding);
+    let rgba = sq.into_rgba8();
     (games_ui::to_pixels(&rgba), rgb)
 }
 
@@ -418,14 +417,13 @@ fn load_album_art(c: &Rc<Ctx>, album_art: &str) {
     }
     media_changed(c);
     let gen = c.music.borrow().art_gen;
-    let rounding = c.app.global::<Theme>().get_music_cover_rounding();
     std::thread::spawn(move || {
         let mut all = urls;
         all.push(radio::LOGO_URL.into());
         for url in all {
             let Ok(bytes) = radio::fetch_bytes(&url) else { continue };
             let Ok(img) = image::load_from_memory(&bytes) else { continue };
-            let (pixels, rgb) = prepare_art(img, rounding);
+            let (pixels, rgb) = prepare_art(img);
             post(move |c| apply_art(c, gen, Some(pixels), Some(rgb)));
             return;
         }
@@ -449,11 +447,10 @@ fn load_local_art(c: &Rc<Ctx>, key: &str) {
         m.local_art_key = Some(key.to_string());
     }
     let gen = c.music.borrow().art_gen;
-    let rounding = c.app.global::<Theme>().get_music_cover_rounding();
     std::thread::spawn(move || {
         match image::open(&path) {
             Ok(img) => {
-                let (pixels, rgb) = prepare_art(img, rounding);
+                let (pixels, rgb) = prepare_art(img);
                 post(move |c| apply_art(c, gen, Some(pixels), Some(rgb)));
             }
             Err(_) => post(move |c| apply_art(c, gen, None, None)),

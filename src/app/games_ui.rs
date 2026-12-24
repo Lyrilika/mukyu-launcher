@@ -164,7 +164,6 @@ pub fn load_covers(c: &Ctx) {
     if !full && !grid {
         return;
     }
-    let rounding = c.app.global::<Theme>().get_game_cover_rounding();
     let m = cards(c);
     let gray: Arc<Vec<bool>> = Arc::new(m.iter().map(|row| grid_view && !row.has_exe).collect());
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -181,7 +180,6 @@ pub fn load_covers(c: &Ctx) {
                     img = cover_art::crop_to_fit(img, GRID_COVER.0, GRID_COVER.1);
                     img = cover_art::shrink_to_scale(img, GRID_COVER.0, GRID_COVER.1, scale);
                 }
-                cover_art::round_corners(&mut img, rounding);
                 let color = to_pixels(&img);
                 let gray = gray[i].then(|| {
                     grayscale(&mut img, 4);
